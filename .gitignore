@@ -1,0 +1,10 @@
+node_modules
+web/dist
+.env
+test/shots
+
+# Never commit mail or keys
+*.db
+*.db-shm
+*.db-wal
+secret.key

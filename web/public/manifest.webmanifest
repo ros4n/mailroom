@@ -1,0 +1,2 @@
+{ "name": "Mailroom", "short_name": "Mailroom", "description": "All your Gmail in one inbox", "start_url": "/", "display": "standalone",
+  "background_color": "#FFFFFF", "theme_color": "#E4EAEB", "icons": [{ "src": "/icon.svg?v=2", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }] }

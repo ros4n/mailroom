@@ -1,0 +1,14 @@
+[Unit]
+Description=Mailroom, all Gmail accounts in one inbox
+
+[Service]
+# Change this if you cloned Mailroom somewhere else. %h is your home folder.
+WorkingDirectory=%h/mailroom
+ExecStart=/usr/bin/env node server/index.js
+Restart=on-failure
+RestartSec=5
+MemoryMax=1G
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mailroom
+GenericName=Email
+Comment=All your Gmail accounts in one inbox
+Exec=xdg-open http://localhost:4815/
+Icon=mailroom
+Categories=Network;Email;
+Keywords=gmail;inbox;
