@@ -52,6 +52,12 @@ Google shows an "unverified app" warning because the app is private to you: choo
 - Instant search over stored mail, and Gmail's own search for older mail
 - One-click unsubscribe
 
+**Knowing what needs doing**
+- **Today** gathers sign-in codes, deadlines and appointments, mail that asks you something, mail nobody answered, and parcels
+- **Waiting** lists mail you sent that has no answer yet. After a few days it says so and has a follow-up ready to edit
+- **New senders** holds mail from people who never wrote to you before, until you allow or block them
+- All of it is worked out on your computer with plain rules. No mail is sent to an AI service
+
 **Writing**
 - Replies from the address the mail came to
 - Signatures, attachments, drafts, undo send, send later
@@ -81,6 +87,7 @@ Google shows an "unverified app" warning because the app is private to you: choo
 | `S` | Star | `X` | Select |
 | `U` | Mark as unread | `Z` | Undo |
 | `B` | Snooze | `0`, `1` to `9` | All accounts, one account |
+| `T` | Today | `I` | Inbox |
 
 ## Your data and safety
 
@@ -93,6 +100,9 @@ Google shows an "unverified app" warning because the app is private to you: choo
 
 - Mailroom must be running for scheduled mail to go out and for snoozed mail to come back.
 - Snoozes, scheduled mail and drafts written here live in Mailroom, not in Gmail.
+- Today finds dates and questions in English mail. It can miss some, so it does not replace reading your inbox.
+- New senders starts from the day you add an account: everyone who wrote before that is already known, and so is anyone you have written to and their company. Mail with a sign-in code always comes through. Held mail causes no notification, but the inbox tells you it is there. You can switch this off in Settings.
+- Blocking a sender moves their mail to the Gmail bin, now and whenever they write again. Settings has a list to unblock them.
 - It keeps the newest 1,000 mails per account. **Get older mail** adds 500 at a time.
 - Account photos come from the security alerts Google mails you, because app passwords give no access to your profile. You can also choose any picture in Settings.
 
@@ -138,6 +148,8 @@ rm ~/.config/systemd/user/mailroom.service ~/.local/share/applications/mailroom.
 | `server/engine.js` | Sync with Gmail over IMAP |
 | `server/index.js` | The local API |
 | `server/send.js` | Sending, undo send and scheduled mail |
+| `server/focus.js` | Today, Waiting and New senders |
+| `server/insight.js` | The rules that find dates and questions in a mail |
 | `server/db.js` | Storage (SQLite) and encryption of passwords |
 | `web/src` | The page (React) |
 | `test` | Tests, and a stand-in for Gmail |

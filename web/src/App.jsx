@@ -1,33 +1,47 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlarmClock, Archive, CalendarClock, ChevronDown, Copy, FileText, Inbox, Menu, MailOpen, Paperclip, PenLine, Plus, RefreshCw, Search, Send, Settings as Gear, ShieldAlert, Star, Trash2, X, Files } from 'lucide-react';
-import { clock, dayGroup, del, get, initial, marksFor, post, shortDate, useGooglePhoto as fetchGooglePhoto, who } from './api.js';
+import { AlarmClock, Archive, CalendarClock, ChevronDown, Copy, FileText, Hourglass, Inbox, ListTodo, Menu, MailOpen, Paperclip, PenLine, Plus, RefreshCw, Search, Send, Settings as Gear, ShieldAlert, Star, Trash2, UserPlus, X, Files } from 'lucide-react';
+import { clock, dayGroup, del, dueLabel, get, initial, marksFor, post, shortDate, waitLabel, useGooglePhoto as fetchGooglePhoto, who } from './api.js';
 import { Dialog, EVERYONE, IconButton, LaterMenu, Mark, paintTitleBar, Popover, Resizer } from './ui.jsx';
 import { Reader } from './Reader.jsx';
 import { Composer, startMail } from './Composer.jsx';
 import { AddAccount, Settings, Welcome } from './Accounts.jsx';
 
 const FOLDERS = [
-  ['inbox', 'Inbox', Inbox], ['starred', 'Starred', Star], ['snoozed', 'Snoozed', AlarmClock], ['sent', 'Sent', Send], ['drafts', 'Drafts', FileText],
+  ['today', 'Today', ListTodo], ['inbox', 'Inbox', Inbox], ['screen', 'New senders', UserPlus], ['waiting', 'Waiting', Hourglass], ['starred', 'Starred', Star], ['snoozed', 'Snoozed', AlarmClock], ['sent', 'Sent', Send], ['drafts', 'Drafts', FileText],
   ['outbox', 'Scheduled', CalendarClock], ['all', 'All mail', Files], ['spam', 'Spam', ShieldAlert], ['trash', 'Bin', Trash2],
 ];
-const EXTRA = new Set(['outbox', 'all', 'spam', 'trash']); // folders kept behind More
+const EXTRA = new Set(['screen', 'outbox', 'all', 'spam', 'trash']); // folders kept behind More
+const POPS_UP = new Set(['screen', 'outbox']); // unless there is something in them
 const SIDE = { min: 148, slim: 68, max: 380, reset: 212 }, LIST = { min: 290, max: 760, reset: 400 }, READER = 380;
 const remembered = (() => { try { return JSON.parse(localStorage.getItem('layout')) || {}; } catch { return {}; } })();
 const FILTERS = [['', 'All'], ['unread', 'Unread'], ['people', 'People'], ['newsletters', 'Newsletters'], ['files', 'Files']];
 const EMPTY = {
+  today: 'Nothing needs you today.', screen: 'Nobody new has written.', waiting: 'Everyone has answered. Mail you send shows up here until someone replies.',
   inbox: 'Nothing left in the inbox.', starred: 'Star a mail to keep it at hand here.', snoozed: 'Snoozed mail waits here until its time comes.', sent: 'Nothing sent yet.',
   drafts: 'No drafts.', outbox: 'Nothing scheduled. Use the clock next to Send to send a mail later.', all: 'No mail yet.', spam: 'No spam.', trash: 'The bin is empty.',
 };
 const DONE = {
   archive: 'Archived', trash: 'Moved to bin', spam: 'Reported as spam', snooze: 'Snoozed', unsnooze: 'Back in the inbox', restore: 'Moved to inbox', inbox: 'Moved to inbox',
+  done: 'Done', stopwait: 'No longer waiting for an answer', waitmore: 'Reminder set',
   delete: 'Deleted forever', unread: 'Marked as unread', read: 'Marked as read',
 };
-const LEAVES = new Set(['archive', 'trash', 'spam', 'snooze', 'restore', 'delete']);
+const LEAVES = new Set(['archive', 'trash', 'spam', 'snooze', 'restore', 'delete', 'done']);
 const SHORTCUTS = [['J / K', 'Next / previous mail'], ['Enter', 'Open'], ['E', 'Archive'], ['#', 'Move to bin'], ['!', 'Report spam'], ['S', 'Star'], ['U', 'Mark as unread'], ['B', 'Snooze'], ['R / A / F', 'Reply / reply all / forward'],
-  ['C', 'Write'], ['X', 'Select'], ['Z', 'Undo'], ['/', 'Search'], ['0', 'All accounts'], ['1 to 9', 'One account'], ['Ctrl Enter', 'Send'], ['Esc', 'Close or go back']];
+  ['C', 'Write'], ['T / I', 'Today / inbox'], ['X', 'Select'], ['Z', 'Undo'], ['/', 'Search'], ['0', 'All accounts'], ['1 to 9', 'One account'], ['Ctrl Enter', 'Send'], ['Esc', 'Close or go back']];
 const keyOf = (t) => `${t.account}/${t.thread}`;
 
-function Row({ t, account, current, selected, selecting, showAccount, folder, compact, open, toggle, act, say }) {
+/** What can be done about a mail right from Today, Waiting or New senders. */
+function Todo({ t, act, judge, answer, waitUntil }) {
+  const b = (label, run, quiet) => <button key={label} type="button" className={`btn small ${quiet ? 'quiet' : ''}`} onClick={run}>{label}</button>;
+  const done = b('Done', () => act('done', [t]), true);
+  const list = t.todo === 'new' ? [b('Allow', () => judge([t.sender], 'allow')), b('Block', () => judge([t.sender], 'block'), true)]
+    : t.todo === 'wait' ? [t.wait.over && b('Follow up', () => answer('followup', t)), t.wait.over && b('Wait longer', () => act('waitmore', [t], waitUntil()), true), b('Stop waiting', () => act('stopwait', [t]), true)]
+      : t.todo && t.todo !== 'code' ? [(t.todo === 'reply' || t.owed) && b('Reply', () => answer('reply', t)), done] : [];
+  return list.length > 0 && <span className="todo">{list}</span>;
+}
+
+function Row({ t, account, current, selected, selecting, showAccount, folder, compact, open, toggle, act, say, ...todo }) {
+  const why = t.due ? dueLabel(t.due) : t.wait && waitLabel(t.wait);
   const out = folder === 'sent' || t.onlySent, names = out ? `To ${t.to.join(', ')}` : t.names.join(', ');
   const face = initial(out ? t.to[0] : t.names.find((n) => n !== 'me') || t.names[0]);
   return (
@@ -37,12 +51,13 @@ function Row({ t, account, current, selected, selecting, showAccount, folder, co
       <button type="button" className="row-main" onClick={() => open(t)} aria-current={current || undefined}>
         <span className="row-top"><span className="names">{names}</span>{t.count > 1 && <span className="count">{t.count}</span>}{t.files && <Paperclip size={14} aria-label="Has files" />}<time>{t.snoozed && folder === 'snoozed' ? `${shortDate(t.snoozed)}, ${clock(t.snoozed)}` : shortDate(t.last)}</time></span>
         <span className="subj">{(t.unread || showAccount) && <span className="sr">{t.unread && 'Unread. '}{showAccount && `In ${account.email}. `}</span>}{t.subject || 'No subject'}</span>
-        {!compact && <span className="snip">{t.labels.map((l) => <span key={l} className="label">{l}</span>)}{t.snippet}</span>}
+        {(!compact || why) && <span className="snip">{why ? <span className="label why">{why}</span> : t.labels.map((l) => <span key={l} className="label">{l}</span>)}{t.due && t.due.text !== t.subject ? t.due.text : t.snippet}</span>}
       </button>
       <span className="row-side">
         <button type="button" className={`star-btn ${t.starred ? 'on' : ''}`} aria-label={t.starred ? 'Remove star' : 'Star'} aria-pressed={t.starred} onClick={() => act(t.starred ? 'unstar' : 'star', [t])}><Star size={17} /></button>
       </span>
       {t.otp && <button type="button" className="btn small otp" onClick={() => { navigator.clipboard.writeText(t.otp); say('Code copied'); }}><Copy size={14} />Copy code <b className="code">{t.otp}</b></button>}
+      <Todo t={t} act={act} {...todo} />
     </li>
   );
 }
@@ -82,6 +97,7 @@ export default function App() {
   const say = useCallback((msg, opt = {}) => { clearTimeout(toastTimer.current); setToast({ msg, ...opt }); toastTimer.current = setTimeout(() => setToast(null), opt.ms || (opt.bad ? 8000 : 5000)); }, []);
   const accounts = state?.accounts || [], marks = useMemo(() => marksFor(accounts), [accounts.map((a) => a.email).join()]);
   const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const waitUntil = () => Date.now() + state.settings.followDays * 864e5;
   const special = view.folder === 'drafts' || view.folder === 'outbox', isList = !special || !!query;
 
   const refresh = useCallback(async () => {
@@ -164,12 +180,22 @@ export default function App() {
       const r = await post('/actions', { action, value, threads: items.map(({ account, thread: id, box }) => ({ account, thread: id, box })) });
       if (DONE[action] && !(action === 'read' && items.length === 1)) {
         undo.current = r.undo.length ? r.undo : null;
-        const what = action === 'snooze' ? `Snoozed until ${shortDate(value)}, ${clock(value)}` : DONE[action];
+        const what = action === 'snooze' ? `Snoozed until ${shortDate(value)}, ${clock(value)}` : action === 'waitmore' ? `Reminder on ${shortDate(value)} if nobody answers` : DONE[action];
         say(items.length > 1 ? `${what} (${items.length})` : what, { undo: r.undo.length ? r.undo : null });
       }
       refresh();
     } catch (e) { say(e.message, { bad: true }); }
   }, [current, threads, refresh]);
+  /** Lets new senders in or turns them away. */
+  const judge = async (addresses, verdict) => {
+    try {
+      const r = await post('/senders', { addresses, state: verdict }), one = addresses.length === 1 ? addresses[0] : `${addresses.length} senders`;
+      undo.current = r.undo;
+      if (view.folder === 'screen' || verdict === 'block') setCurrent(null);
+      say(verdict === 'allow' ? `${one} allowed. Their mail is in the inbox.` : `${one} blocked. Their mail goes to the bin.`, { undo: r.undo });
+      refresh();
+    } catch (e) { say(e.message, { bad: true }); }
+  };
   const runUndo = async (u) => {
     if (!u) return;
     undo.current = null; setToast(null);
@@ -203,7 +229,7 @@ export default function App() {
     if (at) return say(`Scheduled for ${shortDate(at)}, ${clock(at)}`, { undo: () => takeBack(id) });
     if (sendAt - Date.now() > 500) { undo.current = () => takeBack(id); say('Sending…', { undo: () => takeBack(id), ms: sendAt - Date.now() }); }
   };
-  const answer = async (kind) => { if (!thread) return; try { const d = await get(`/thread/${thread.account}/${encodeURIComponent(thread.thread)}?box=${thread.box}`); write(kind, d.messages.at(-1)); } catch (e) { say(e.message, { bad: true }); } };
+  const answer = async (kind, t = thread) => { if (!t) return; try { const d = await get(`/thread/${t.account}/${encodeURIComponent(t.thread)}?box=${t.box}`); write(kind, (kind === 'followup' && d.messages.findLast((m) => m.sent)) || d.messages.at(-1)); } catch (e) { say(e.message, { bad: true }); } };
   const searchGmail = async () => {
     setSearching(true);
     try { const r = await post('/search', { q: query, account: view.account }); setRemote(r); if (r.failed.length) say(`Couldn’t search ${r.failed.join(', ')}`, { bad: true }); }
@@ -229,7 +255,7 @@ export default function App() {
     const map = {
       j: () => move(1), k: () => move(-1), e: () => !away && act('archive', chosen), '#': () => act(away ? 'delete' : 'trash', chosen), '!': () => !away && act('spam', chosen),
       s: () => chosen.length && act(chosen.every((t) => t.starred) ? 'unstar' : 'star', chosen), u: () => act('unread', chosen), b: () => thread && setSnoozeOpen(true),
-      r: () => answer('reply'), a: () => answer('all'), f: () => answer('forward'), c: () => write('new'), x: () => thread && toggle(thread), z: () => runUndo(undo.current),
+      r: () => answer('reply'), a: () => answer('all'), f: () => answer('forward'), c: () => write('new'), t: () => go({ folder: 'today' }), i: () => go({ folder: 'inbox' }), x: () => thread && toggle(thread), z: () => runUndo(undo.current),
       '/': () => { searchBox.current.focus(); searchBox.current.select(); }, '?': () => setDialog('keys'), 0: () => go({ account: null }),
       Escape: () => (picked.size ? setPicked(new Map()) : current ? setCurrent(null) : query && go({})),
     };
@@ -276,7 +302,7 @@ export default function App() {
         <IconButton icon={X} label="Close menu" className="nav-close" onClick={() => setNav(false)} />
         <button type="button" className="btn primary write-btn" onClick={() => { setNav(false); write('new'); }} title="Write (C)"><PenLine size={17} /><span className="name">Write</span></button>
         <ul className="folders">
-          {FOLDERS.filter(([id]) => more || !EXTRA.has(id) || (view.folder === id && !view.label && !query) || (id === 'outbox' && count(id) > 0)).map(([id, name, Icon]) => { const n = { inbox: count('inbox'), drafts: count('drafts'), outbox: count('outbox'), snoozed: count('snoozed'), spam: count('spam') }[id], on = view.folder === id && !view.label && !query;
+          {FOLDERS.filter(([id]) => more || !EXTRA.has(id) || (view.folder === id && !view.label && !query) || (POPS_UP.has(id) && count(id) > 0)).map(([id, name, Icon]) => { const n = { today: count('today'), screen: count('screen'), waiting: count('waiting'), inbox: count('inbox'), drafts: count('drafts'), outbox: count('outbox'), snoozed: count('snoozed'), spam: count('spam') }[id], on = view.folder === id && !view.label && !query;
             return <li key={id}><button type="button" className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} title={name} onClick={() => go({ folder: id })}><Icon size={18} strokeWidth={1.9} /><span className="name">{name}</span>{n > 0 && <span className="n">{n}</span>}</button></li>; })}
           <li><button type="button" className={`more ${more ? 'open' : ''}`} aria-expanded={more} title={more ? 'Fewer folders' : 'More folders'} onClick={() => setMore(!more)}><ChevronDown size={18} strokeWidth={1.9} /><span className="name">{more ? 'Less' : 'More'}</span></button></li>
         </ul>
@@ -295,9 +321,12 @@ export default function App() {
             <button type="button" className="btn small quiet" onClick={() => setPicked(new Map(threads.map((t) => [keyOf(t), t])))}>All</button><IconButton icon={X} label="Clear selection" onClick={() => setPicked(new Map())} /></div>
         ) : (
           <div className="list-head"><h1>{title}</h1>
-            {inBin && threads.length > 0 && <button type="button" className="btn small quiet" onClick={() => act('delete', threads)}>Delete all shown</button>}</div>
+            {inBin && threads.length > 0 && <button type="button" className="btn small quiet" onClick={() => act('delete', threads)}>Delete all shown</button>}
+            {view.folder === 'screen' && !query && !view.label && threads.length > 1 && <button type="button" className="btn small quiet" onClick={() => judge([...new Set(threads.map((t) => t.sender))], 'allow')}>Allow all</button>}</div>
         )}
         {['inbox', 'all'].includes(view.folder) && !view.label && !query && !chosen.length && <div className="filters" role="group" aria-label="Show">{FILTERS.map(([v, n]) => <button key={v} type="button" className={view.filter === v ? 'on' : ''} aria-pressed={view.filter === v} onClick={() => { setView((x) => ({ ...x, filter: v })); setLimit(60); }}>{n}</button>)}</div>}
+        {view.folder === 'inbox' && !view.label && !query && count('screen') > 0 && <div className="notice"><span>{count('screen') === 1 ? 'Someone new has written to you.' : `${count('screen')} mails from people who never wrote before.`}</span>
+          <button type="button" className="btn small" onClick={() => go({ folder: 'screen' })}>Take a look</button></div>}
         {demo && <div className="notice"><span><b>This is sample mail.</b> Add your Gmail to see your own.</span>
           <button type="button" className="btn primary small" onClick={() => addAccount()}>Add your Gmail</button>
           <button type="button" className="btn quiet small" onClick={() => { setCurrent(null); del('/demo').then(refresh).catch((e) => say(e.message, { bad: true })); }}>Remove sample mail</button></div>}
@@ -307,9 +336,9 @@ export default function App() {
         <div className="list-scroll" ref={listBox}>
           <ul className="rows">
             {isList ? threads.map((t, i) => {
-              const a = byId.get(t.account), day = byDay && dayGroup(t.last);
-              return a && <Fragment key={keyOf(t)}>{day && (!i || day !== dayGroup(threads[i - 1].last)) && <li className="day"><h2>{day}</h2></li>}
-                <Row t={t} account={a} current={keyOf(t) === current} selected={picked.has(keyOf(t))} selecting={picked.size > 0} showAccount={!scope && accounts.length > 1} folder={view.folder} compact={state.settings.density === 'compact'} open={open} toggle={toggle} act={act} say={say} /></Fragment>; })
+              const heading = (x) => x.group || (byDay && dayGroup(x.last)), a = byId.get(t.account), day = heading(t);
+              return a && <Fragment key={keyOf(t)}>{day && (!i || day !== heading(threads[i - 1])) && <li className="day"><h2>{day}</h2></li>}
+                <Row t={t} account={a} current={keyOf(t) === current} selected={picked.has(keyOf(t))} selecting={picked.size > 0} showAccount={!scope && accounts.length > 1} folder={view.folder} compact={state.settings.density === 'compact'} open={open} toggle={toggle} act={act} say={say} judge={judge} answer={answer} waitUntil={waitUntil} /></Fragment>; })
               : <DraftRows list={extra} accounts={accounts} marks={marks} outbox={view.folder === 'outbox'} onOpen={openDraft} onCancel={(d) => takeBack(d.id)} onRetry={(d) => post(`/outbox/${d.id}/retry`).then(refresh)} onDelete={(d) => del(d.gmail ? `/drafts/gmail/${d.gmail}` : `/drafts/${d.id}`).then(refresh)} />}
           </ul>
           {loaded && (isList ? !threads.length : !extra.length) && !syncing.length && <p className="empty">{query ? 'No matches in the mail stored here.' : view.filter ? 'Nothing matches this filter.' : view.label ? 'No mail with this label.' : EMPTY[view.folder]}</p>}
@@ -317,12 +346,12 @@ export default function App() {
             {query && !remote && <button type="button" className="btn" disabled={searching} onClick={searchGmail}>{searching ? 'Searching Gmail…' : 'Search older mail in Gmail'}</button>}
             {remote && <p className="dim">These results came from Gmail.</p>}
             {isList && !query && list.more && <button type="button" className="btn" onClick={() => setLimit((l) => l + 100)}>Show more</button>}
-            {isList && !query && !list.more && threads.length > 0 && !inBin && accounts.some((a) => a.auth !== 'demo') && <button type="button" className="btn quiet" disabled={loadingOlder} onClick={older}>{loadingOlder ? 'Getting older mail…' : 'Get older mail from Gmail'}</button>}
+            {isList && !query && !list.more && threads.length > 0 && !inBin && !['today', 'waiting', 'screen'].includes(view.folder) && accounts.some((a) => a.auth !== 'demo') && <button type="button" className="btn quiet" disabled={loadingOlder} onClick={older}>{loadingOlder ? 'Getting older mail…' : 'Get older mail from Gmail'}</button>}
           </div>
         </div>
       </main>
 
-      {thread && byId.get(thread.account) ? <Reader thread={thread} account={byId.get(thread.account)} mark={marks[thread.account]} act={act} compose={write} say={say} settings={state.settings} version={version} onKey={onKey} onBack={() => setCurrent(null)} snoozeOpen={snoozeOpen} setSnoozeOpen={setSnoozeOpen} />
+      {thread && byId.get(thread.account) ? <Reader thread={thread} account={byId.get(thread.account)} mark={marks[thread.account]} act={act} judge={judge} waitUntil={waitUntil} compose={write} say={say} settings={state.settings} version={version} onKey={onKey} onBack={() => setCurrent(null)} snoozeOpen={snoozeOpen} setSnoozeOpen={setSnoozeOpen} />
         : <section className="reader none" aria-label="Conversation"><div><p>{total ? 'Unread, by account' : 'You’re all caught up'}</p>
           <ul>{accounts.map((a) => <li key={a.id}><button type="button" className="tone" style={{ '--accent': a.color }} onClick={() => go({ folder: 'inbox', account: a.id })}><b>{a.counts.inbox || 0}</b><span className="sr"> unread in </span><span className="name">{a.email}</span></button></li>)}</ul></div></section>}
 

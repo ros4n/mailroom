@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { del, patch, post, put, squarePhoto, useGooglePhoto as fetchGooglePhoto } from './api.js';
+import { del, get, patch, post, put, squarePhoto, useGooglePhoto as fetchGooglePhoto } from './api.js';
 import { Mark } from './ui.jsx';
 
 export const COLORS = ['#1F5FBF', '#C2183C', '#0E7C66', '#7A3FA8', '#A85A00', '#0B7A99', '#4B5A1E', '#A3307E'];
@@ -84,6 +84,16 @@ function AccountCard({ a, mark, say }) {
   );
 }
 
+/** People who were turned away, with a way back. */
+function Blocked({ say }) {
+  const [list, setList] = useState([]);
+  const load = () => get('/senders').then((r) => setList(r.blocked)).catch(() => {});
+  useEffect(() => { load(); }, []);
+  if (!list.length) return null;
+  return <details className="blocked"><summary>Blocked senders ({list.length})</summary>
+    <ul>{list.map((a) => <li key={a}><span className="name">{a}</span><button type="button" className="btn small" aria-label={`Unblock ${a}`} onClick={() => post('/senders', { addresses: [a], state: 'allow' }).then(() => { say(`${a} can write to you again`); load(); }).catch((e) => say(e.message, { bad: true }))}>Unblock</button></li>)}</ul></details>;
+}
+
 export function Settings({ state, marks, say, refresh, onKeys }) {
   const s = state.settings, set = (p) => patch('/settings', p).then(refresh).catch((e) => say(e.message, { bad: true }));
   const demo = state.accounts.some((a) => a.auth === 'demo');
@@ -100,9 +110,12 @@ export function Settings({ state, marks, say, refresh, onKeys }) {
         <label>Appearance<select value={s.theme} onChange={(e) => set({ theme: e.target.value })}><option value="auto">Same as system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
         <label>List<select value={s.density} onChange={(e) => set({ density: e.target.value })}><option value="comfortable">With preview text</option><option value="compact">Compact</option></select></label>
         <label>Time to undo a sent mail<select value={s.undoSeconds} onChange={(e) => set({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30, 60].map((n) => <option key={n} value={n}>{n ? `${n} seconds` : 'Off'}</option>)}</select></label>
+        <label>Remind me when nobody has answered<select value={s.followDays} onChange={(e) => set({ followDays: Number(e.target.value) })}>{[...new Set([1, 2, 3, 4, 5, 7, 10, 14, s.followDays])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>after {n === 1 ? '1 day' : `${n} days`}</option>)}</select></label>
+        <label className="check"><input type="checkbox" checked={s.screen} onChange={(e) => set({ screen: e.target.checked })} />Keep people who write for the first time out of the inbox until I allow them</label>
         <label className="check"><input type="checkbox" checked={s.blockImages} onChange={(e) => set({ blockImages: e.target.checked })} />Hide pictures until I ask, so senders can’t see when I open a mail</label>
         <label className="check"><input type="checkbox" checked={s.notifications} onChange={(e) => notifications(e.target.checked)} />Desktop notifications while Mailroom is open</label>
         <button type="button" className="btn small" onClick={onKeys}>See keyboard shortcuts</button>
+        <Blocked say={say} />
       </section>
     </div>
   );

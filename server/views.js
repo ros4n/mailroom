@@ -1,7 +1,9 @@
 import { q, db } from './db.js';
+import { holdNew, today, waiting } from './focus.js';
 
 const FOLDERS = {
-  inbox: "m.box = 'all' AND m.inbox = 1 AND NOT EXISTS (SELECT 1 FROM snoozes s WHERE s.account_id = m.account_id AND s.thrid = m.thrid)",
+  inbox: "m.box = 'all' AND m.inbox = 1 AND NOT EXISTS (SELECT 1 FROM snoozes s WHERE s.account_id = m.account_id AND s.thrid = m.thrid) AND NOT EXISTS (SELECT 1 FROM held h WHERE h.account_id = m.account_id AND h.thrid = m.thrid)",
+  screen: "m.box = 'all' AND EXISTS (SELECT 1 FROM held h WHERE h.account_id = m.account_id AND h.thrid = m.thrid)",
   starred: "m.box = 'all' AND m.starred = 1",
   snoozed: "m.box = 'all' AND EXISTS (SELECT 1 FROM snoozes s WHERE s.account_id = m.account_id AND s.thrid = m.thrid)",
   sent: "m.box = 'all' AND m.sent = 1",
@@ -47,6 +49,8 @@ export function parseQuery(text) {
 }
 
 export function listThreads({ account, folder = 'inbox', filter, label, query, ids, limit = 60 }) {
+  holdNew();
+  if (!ids && !query && !label && (folder === 'today' || folder === 'waiting')) return focusList(folder, account);
   const where = ['m.draft = 0'], args = [];
   if (ids) { where.push(`m.id IN (SELECT value FROM json_each(?))`); args.push(JSON.stringify(ids)); }
   else if (query) { const p = parseQuery(query); if (!p.where.length) return { threads: [], more: false }; where.push("m.box <> 'spam'", ...p.where); args.push(...p.args); }
@@ -59,7 +63,16 @@ export function listThreads({ account, folder = 'inbox', filter, label, query, i
     GROUP BY m.account_id, m.thrid ORDER BY d DESC LIMIT ?`).all(...args, n + 1);
   const boxes = ['spam', 'trash'].includes(folder) && !query && !label && !ids ? [folder] : ['all'];
   const threads = hits.slice(0, n).map((h) => summary(h, boxes[0]) || summary(h, 'trash')).filter(Boolean);
+  if (folder === 'screen' && !ids && !query && !label) for (const t of threads) t.todo = 'new';
   return { threads, more: hits.length > n };
+}
+
+/** Today and Waiting: conversations with the reason they are listed. */
+function focusList(folder, account) {
+  const rows = folder === 'today' ? today(account) : waiting().filter((w) => !account || w.account_id === account)
+    .map((w) => ({ ...w, todo: 'wait', group: w.wait.over ? 'Time to follow up' : 'Still early' }));
+  const threads = rows.map(({ account_id, thrid, d, ...why }) => { const t = summary({ account_id, thrid, d }, 'all'); return t && { ...t, ...why }; });
+  return { threads: threads.filter(Boolean), more: false };
 }
 
 function summary({ account_id, thrid, d }, box) {
@@ -75,7 +88,7 @@ function summary({ account_id, thrid, d }, box) {
   const code = ms.findLast((m) => m.otp && Date.now() - m.date < 36e5);
   return {
     account: account_id, thread: thrid, id: last.id, box, date: d, last: last.date, count: ms.length,
-    names, to: to.map((t) => t.name || t.address), onlySent: ms.every((m) => m.sent),
+    names, sender: ms.find((m) => !m.sent)?.from_addr || '', to: to.map((t) => t.name || t.address), onlySent: ms.every((m) => m.sent),
     subject: ms[0].subject || last.subject, snippet: last.snippet, unread: ms.some((m) => !m.seen), starred: ms.some((m) => m.starred),
     inbox: ms.some((m) => m.inbox), files: ms.some((m) => m.files), bulk: !!last.bulk,
     labels: [...new Set(ms.flatMap((m) => JSON.parse(m.labels)))], otp: code?.otp || null,
@@ -95,6 +108,7 @@ export function publicMessage(m) {
 }
 
 export function counts() {
+  holdNew();
   const by = {};
   const add = (key, rows) => { for (const r of rows) (by[r.a] ||= {})[key] = r.n; };
   add('inbox', q(`SELECT m.account_id a, count(DISTINCT m.thrid) n FROM messages m WHERE m.draft = 0 AND m.seen = 0 AND ${FOLDERS.inbox} GROUP BY 1`).all());
@@ -102,6 +116,10 @@ export function counts() {
   add('spam', q("SELECT account_id a, count(DISTINCT thrid) n FROM messages WHERE box = 'spam' AND seen = 0 GROUP BY 1").all());
   add('drafts', q("SELECT a, sum(n) n FROM (SELECT account_id a, count(*) n FROM drafts GROUP BY 1 UNION ALL SELECT account_id, count(*) FROM messages WHERE draft = 1 AND box = 'all' GROUP BY 1) GROUP BY 1").all());
   add('outbox', q('SELECT account_id a, count(*) n FROM outbox WHERE scheduled = 1 OR state = \'failed\' GROUP BY 1').all());
+  const tally = (key, rows) => { for (const r of rows) { const c = (by[r.account_id] ||= {}); c[key] = (c[key] || 0) + 1; } };
+  tally('screen', q('SELECT account_id FROM held').all());
+  tally('waiting', waiting().filter((w) => w.wait.over));
+  tally('today', today().filter((t) => t.todo !== 'wait')); // those are counted under Waiting
   return by;
 }
 

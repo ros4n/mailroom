@@ -8,6 +8,14 @@ const LIMIT = 18e6; // Gmail allows 25 MB after encoding, which adds about a thi
 const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
+/** A short, polite nudge about a mail nobody answered. It is only a start; nothing is sent by itself. */
+function reminder(m, account) {
+  const name = m.to.length === 1 ? m.to[0].name.trim() : '', office = /\b(?:hr|team|careers?|jobs?|department|office|info|support|recruit\w*|hiring|admin\w*|desk|college|campus|company|ltd|inc)\b|[@.,\d]/i.test(name);
+  const day = new Date(m.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }), about = m.subject.replace(/^(?:re|fwd?):\s*/i, '').trim();
+  return [`Hello${name && !office ? ` ${name.split(/\s+/)[0]}` : ''},`, `I am writing to follow up on my mail of ${day}${about ? ` about “${about}”` : ''}. Have you had a chance to look at it?`, `Thank you${account.signature || !account.name ? '' : `,\n${account.name}`}`]
+    .map((l) => `<p>${escapeHtml(l).replace(/\n/g, '<br>')}</p>`).join('');
+}
+
 /** Builds what the composer opens with for a new mail, a reply or a forward. */
 export function startMail(kind, m, account) {
   if (!m) return { account: account.id, to: [], cc: [], bcc: [], subject: '', body: '', quote: '', files: [] };
@@ -21,11 +29,12 @@ export function startMail(kind, m, account) {
       forwardOf: m.attachments.length ? m.id : undefined, forwarded: m.attachments, dropForwarded: [],
     };
   }
+  const followUp = kind === 'followup';
   const direct = m.sent ? m.to : m.replyTo.length ? m.replyTo : [m.from];
   const seen = new Set([account.email.toLowerCase(), ...direct.map((p) => p.address.toLowerCase())]);
   const rest = kind === 'all' ? [...m.to, ...m.cc].filter((p) => !seen.has(p.address.toLowerCase()) && seen.add(p.address.toLowerCase())) : [];
   return {
-    account: m.account, to: direct, cc: rest, bcc: [], subject: re('Re'), body: '', files: [], inReplyTo: m.messageId, refs: m.refs, thread: m.thread,
+    account: m.account, to: direct, cc: rest, bcc: [], subject: re('Re'), body: followUp ? reminder(m, account) : '', files: [], inReplyTo: m.messageId, refs: m.refs, thread: m.thread,
     quote: `<div class="gmail_quote"><div>On ${escapeHtml(fullDate(m.date))}, ${escapeHtml(who(m.from))} wrote:</div><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">${inner}</blockquote></div>`,
   };
 }

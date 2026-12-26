@@ -81,6 +81,14 @@ export function laterOptions() {
   ];
 }
 
+/** "Today, 16:00", "Tomorrow", "Sunday" or "Fri 8 Jan" */
+export function dueLabel({ at, timed }) {
+  const t = new Date(at), days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  const day = days <= 0 ? 'Today' : days === 1 ? 'Tomorrow' : days < 7 ? t.toLocaleDateString(LOCALE, { weekday: 'long' }) : t.toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric', month: 'short' });
+  return timed ? `${day}, ${clock(at)}` : day;
+}
+export const waitLabel = (w) => (w.over ? `No answer for ${w.days === 1 ? '1 day' : `${w.days} days`}` : `Reminder ${shortDate(w.due)}`);
+
 /** The heading a mail is listed under: Today, Yesterday, Last 7 days, then the month. */
 export function dayGroup(d) {
   const t = new Date(d), n = new Date(), start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();

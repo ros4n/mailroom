@@ -113,6 +113,24 @@ test('new mail arrives by push, with its code, and wakes a snoozed thread', asyn
   assert.equal(got[0].from, 'Asha Rai');
   assert.ok(!M.q('SELECT 1 FROM snoozes').get());
 });
+test('a new sender causes no notification, and a blocked one lands in the bin in Gmail too', async () => {
+  const got = [];
+  M.bus.on('mail', (m) => got.push(m));
+  M.setSetting('screenSince', Date.now() - 6e4);
+  M.q('UPDATE accounts SET created_at = ?').run(Date.now() - 6e4);
+  const add = (subject, from) => g.server.appendMessage(g.box('[Gmail]/All Mail'), [], new Date(), raw({ subject, from }), false, { 'X-GM-LABELS': ['\\Inbox'] });
+  add('Stranger one', 'New Person <new@stranger.example>');
+  await until(() => got.length, 'the push', 8000);
+  assert.equal(got[0].notify, false);
+  assert.deepEqual(M.listThreads({ folder: 'screen' }).threads.map((t) => t.subject), ['Stranger one']);
+  assert.ok(!M.listThreads({ folder: 'inbox' }).threads.some((t) => t.subject === 'Stranger one'));
+  M.q("INSERT INTO senders VALUES ('new@stranger.example', 'block', 1)").run();
+  add('Stranger two', 'New Person <new@stranger.example>');
+  await until(() => msg('Stranger two')?.box === 'trash', 'the bin', 8000);
+  await settled();
+  assert.ok(remote('[Gmail]/Trash', 'Stranger two') && !remote('[Gmail]/All Mail', 'Stranger two'));
+  assert.equal(got.length, 1);
+});
 test('Gmail search finds mail that is not stored here', async () => {
   M.q('DELETE FROM messages WHERE subject = ?').run('Old');
   const ids = await engine.search('subject:Old');

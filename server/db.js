@@ -101,6 +101,7 @@ CREATE INDEX IF NOT EXISTS m_thread ON messages(account_id, thrid, date);
 CREATE INDEX IF NOT EXISTS m_uid ON messages(account_id, remote_box, uid);
 CREATE INDEX IF NOT EXISTS m_inbox ON messages(inbox, box, date);
 CREATE INDEX IF NOT EXISTS m_date ON messages(box, date);
+CREATE INDEX IF NOT EXISTS m_from ON messages(from_addr, date);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
   subject, sender, recipients, body,
   content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 1');
@@ -139,6 +140,17 @@ CREATE TABLE IF NOT EXISTS outbox (
   error TEXT
 );
 CREATE TABLE IF NOT EXISTS image_senders (addr TEXT PRIMARY KEY COLLATE NOCASE);
+-- People the user let in, or turned away, the first time they wrote.
+CREATE TABLE IF NOT EXISTS senders (addr TEXT PRIMARY KEY COLLATE NOCASE, state TEXT NOT NULL, at INTEGER NOT NULL);
+-- What the user decided about a conversation: kind 'today' is done with, kind 'wait' is when to remind (0 for never).
+CREATE TABLE IF NOT EXISTS marks (
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  thrid TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  msg INTEGER NOT NULL,             -- the newest mail at the time; a newer one cancels the decision
+  until INTEGER NOT NULL,
+  PRIMARY KEY (account_id, thrid, kind)
+);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 
@@ -165,6 +177,9 @@ export const getSetting = (k, d = null) => {
 };
 export const setSetting = (k, v) =>
   q('INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, JSON.stringify(v));
+
+export const DEFAULTS = { theme: 'auto', undoSeconds: 10, blockImages: true, notifications: false, density: 'comfortable', screen: true, followDays: 4 };
+export const prefs = () => ({ ...DEFAULTS, ...getSetting('prefs', {}) });
 
 // --- Messages ----------------------------------------------------------------
 const people = (json) => JSON.parse(json).map((p) => `${p.name || ''} ${p.address || ''}`).join(' ');

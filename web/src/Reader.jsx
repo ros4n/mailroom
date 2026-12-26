@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Archive, ArrowLeft, Clock, Copy, Ellipsis, Forward, Inbox, Mail, Paperclip, Reply, ReplyAll, ShieldAlert, Star, Tag, Trash2, RotateCcw } from 'lucide-react';
-import { bytes, fullDate, get, initial, post, shortDate, who } from './api.js';
+import { AlarmClockCheck, AlarmClockOff, Archive, ArrowLeft, Clock, Copy, Ellipsis, Forward, Inbox, Mail, Paperclip, Reply, ReplyAll, ShieldAlert, Star, Tag, Trash2, RotateCcw } from 'lucide-react';
+import { bytes, fullDate, get, initial, post, shortDate, waitLabel, who } from './api.js';
 import { IconButton, LaterMenu, Mark, Popover } from './ui.jsx';
 import { MailBody, hasRemoteImages } from './Mail.jsx';
 
@@ -87,7 +87,7 @@ function Message({ m, account, open, last, onToggle, compose, say, settings, onK
   );
 }
 
-export function Reader({ thread, account, mark, act, compose, say, settings, onBack, onKey, version, snoozeOpen, setSnoozeOpen }) {
+export function Reader({ thread, account, mark, act, judge, waitUntil, compose, say, settings, onBack, onKey, version, snoozeOpen, setSnoozeOpen }) {
   const [data, setData] = useState(null), [open, setOpen] = useState(new Set()), [tick, setTick] = useState(0);
   const key = `${thread.account}/${thread.thread}/${thread.box}`;
   useEffect(() => { setData(null); }, [key]);
@@ -102,6 +102,7 @@ export function Reader({ thread, account, mark, act, compose, say, settings, onB
   const last = data?.messages.at(-1), away = thread.box !== 'all';
   const starred = data ? data.messages.some((m) => m.starred) : thread.starred;
   const many = last && new Set([last.from.address, ...last.to.map((p) => p.address), ...last.cc.map((p) => p.address)].map((x) => x.toLowerCase()).filter((x) => x !== account.email.toLowerCase())).size > 1;
+  const wait = data?.wait, stranger = data?.held && data.messages[0]?.from, lastSent = data?.messages.findLast((m) => m.sent);
   const labels = [...new Set(data?.messages.flatMap((m) => m.labels) || thread.labels)];
   return (
     <section className="reader tone" style={{ '--accent': account.color, '--c': account.color }} aria-label="Conversation">
@@ -126,7 +127,9 @@ export function Reader({ thread, account, mark, act, compose, say, settings, onB
           <Popover label="More actions" button={(p) => <IconButton icon={Ellipsis} label="More" {...p} />}>
             {(close) => <div className="menu">
               <button type="button" className="menu-row" onClick={() => { close(); act('unread', [thread]); }}><Mail size={17} />Mark as unread<span className="dim">U</span></button>
-              <button type="button" className="menu-row" onClick={() => { close(); act('spam', [thread]); }}><ShieldAlert size={17} />Report spam<span className="dim">!</span></button></div>}
+              <button type="button" className="menu-row" onClick={() => { close(); act('spam', [thread]); }}><ShieldAlert size={17} />Report spam<span className="dim">!</span></button>
+              {lastSent && !wait && <button type="button" className="menu-row" onClick={() => { close(); act('waitmore', [thread], waitUntil()); }}><AlarmClockCheck size={17} />Remind me if nobody answers</button>}
+              {wait && <button type="button" className="menu-row" onClick={() => { close(); act('stopwait', [thread]); }}><AlarmClockOff size={17} />Stop waiting for an answer</button>}</div>}
           </Popover>
         </>}
       </div>
@@ -135,6 +138,10 @@ export function Reader({ thread, account, mark, act, compose, say, settings, onB
           <h1>{thread.subject || 'No subject'}</h1>
           <p><Mark photo={account.photo} color={account.color} mark={mark} size={20} /><span className="dim">{account.email}</span>{labels.map((l) => <span key={l} className="label">{l}</span>)}</p>
         </header>
+        {stranger && <div className="notice"><span><b>{who(stranger)}</b> writes to you for the first time.</span>
+          <button type="button" className="btn small" onClick={() => judge([stranger.address], 'allow')}>Allow</button><button type="button" className="btn small quiet" onClick={() => judge([stranger.address], 'block')}>Block</button></div>}
+        {wait?.over && lastSent && <div className="notice"><span>{waitLabel(wait)}.</span>
+          <button type="button" className="btn small" onClick={() => compose('followup', lastSent)}>Write a follow-up</button><button type="button" className="btn small quiet" onClick={() => act('waitmore', [thread], waitUntil())}>Wait longer</button></div>}
         {data?.problem && <p className="notice bad">{data.problem}</p>}
         {!data && <p className="dim loading">Opening…</p>}
         {data?.messages.map((m) => (

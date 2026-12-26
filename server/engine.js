@@ -3,6 +3,7 @@ import { ImapFlow } from 'imapflow';
 import { q, tx, unseal, upsertMessage, saveBody } from './db.js';
 import { parseSource, listAttachments, readHeaders, readUnsubscribe } from './parse.js';
 import { accessTokenFor } from './oauth.js';
+import { isHeld } from './focus.js';
 
 export const bus = new EventEmitter();
 bus.setMaxListeners(100);
@@ -125,6 +126,13 @@ export class GmailEngine {
     this.syncClient = this.workClient = null;
     for (const j of this.queue.splice(0)) j.reject(new Error('Account closed'));
   }
+  /** After the computer slept, the old connections can look open while nothing comes through them. */
+  wake() {
+    if (this.stopped) return;
+    this.fails = 0;
+    for (const role of ['syncClient', 'workClient']) { const c = this[role]; this[role] = null; c?.close(); }
+    this.sync(true);
+  }
   setState(state, error = null) {
     if (this.stopped || (this.state === state && this.error === error)) return;
     this.state = state; this.error = error;
@@ -151,7 +159,7 @@ export class GmailEngine {
     this.retry = setTimeout(() => this.sync(true), Math.min(5000 * 2 ** this.fails, 120_000));
   }
   #nudge() {
-    if (this.syncing) return;
+    if (this.syncing) { this.again = true; return; } // looked at right after this sync
     clearTimeout(this.nudge);
     this.nudge = setTimeout(() => this.sync(false), 700);
   }
@@ -187,10 +195,14 @@ export class GmailEngine {
       // what no other folder claimed.
       tx(() => { for (const g of gone) q('DELETE FROM messages WHERE account_id = ? AND remote_box = ? AND uid = ?').run(this.id, g.box, g.uid); });
       q('UPDATE accounts SET synced_at = ? WHERE id = ?').run(Date.now(), this.id);
-      await c.mailboxOpen(boxes.all.path);
+      // Mail that came while other folders were open caused no signal, so look once more.
+      const next = Number((await c.mailboxOpen(boxes.all.path)).uidNext) || 0;
+      const newest = q("SELECT max(uid) m FROM messages WHERE account_id = ? AND remote_box = 'all'").get(this.id).m || 0;
+      if (next > (this.nextSeen || 0) && next > newest + 1) this.again = true;
+      this.nextSeen = next;
       this.fails = 0;
       this.setState('ready');
-      if (!first) await this.#announce(fresh);
+      if (!first) { this.#turnAway(fresh); await this.#announce(fresh); }
       bus.emit('changed');
       this.runOps();
       this.prefetch();
@@ -284,6 +296,10 @@ export class GmailEngine {
       }
     });
     return ids;
+  }
+  /** New mail from a blocked sender goes straight to the bin, in Gmail too. */
+  #turnAway(fresh) {
+    this.change('move', 'trash', fresh.filter((id) => q("SELECT 1 FROM messages m JOIN senders s ON s.addr = m.from_addr WHERE m.id = ? AND m.box = 'all' AND m.sent = 0 AND s.state = 'block'").get(id)));
   }
   async #announce(fresh) {
     const recent = fresh.map((id) => q('SELECT * FROM messages WHERE id = ?').get(id))
@@ -473,7 +489,13 @@ export class GmailEngine {
   }
 }
 
+/** Calls back when the clock has jumped, which means the computer was asleep. */
+export function onWake(fn, every = 5000, jump = 30_000) {
+  let last = Date.now();
+  return setInterval(() => { const now = Date.now(), slept = now - last > every + jump; last = now; if (slept) fn(); }, every);
+}
+
 export function announce(id) {
   const m = q('SELECT m.*, a.notify, a.email FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?').get(id);
-  if (m) bus.emit('mail', { id: m.id, account: m.account_id, thread: m.thrid, to: m.email, from: m.from_name || m.from_addr, subject: m.subject, snippet: m.snippet, otp: m.otp, notify: !!m.notify });
+  if (m) bus.emit('mail', { id: m.id, account: m.account_id, thread: m.thrid, to: m.email, from: m.from_name || m.from_addr, subject: m.subject, snippet: m.snippet, otp: m.otp, notify: !!m.notify && !isHeld(m.account_id, m.thrid) });
 }

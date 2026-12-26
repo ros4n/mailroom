@@ -32,6 +32,7 @@ ${items.map(([h, t]) => `<tr><td style="padding:0 36px 20px"><h2 style="font-siz
 <tr><td style="padding:16px 36px 32px;border-top:1px solid #dde6df;font-size:13px;color:#4d6b5a">You get this because you signed up at a trailhead. We write once a month.</td></tr></table></td></tr></table>`;
 const p = (...lines) => lines.map((l) => `<p>${l}</p>`).join('');
 const min = 60e3, hr = 60 * min, day = 24 * hr;
+const on = (days) => new Date(Date.now() + days * day).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }); // keeps the sample dates ahead of today
 
 // [account, minutes ago, from name, from address, subject, html, options]
 const MAIL = [
@@ -42,10 +43,11 @@ const MAIL = [
   [1, 3 * hr, 'Rukmini Books', 'accounts@rukminibooks.example', 'Payment sent for invoice 0117', p('Hello Maya,', 'We have paid invoice 0117 (NPR 38,500) to your bank account today. It should arrive tomorrow.', 'Thank you for the cover, it looks great on the shelf.'), { labels: ['Invoices', 'Clients'] }],
   [0, 5 * hr, 'Trail Notes', 'hello@trailnotes.example', 'Five short walks for a clear winter morning', newsletter('Five short walks for a clear winter morning', [['Champadevi before breakfast', 'Start from Pharping at six and you will have the ridge to yourself. The last kilometre is steep, and worth it when the Langtang range turns pink.'], ['The old trade path to Namobuddha', 'A gentle day through terraces and pine. Take the bus to Dhulikhel and walk south.'], ['What to carry in December', 'A windproof layer, more water than you think, and something sweet for the top.']]), { unsub: 1, read: 1 }],
   [2, 7 * hr, 'Kiran Lama', 'kiran.lama@tolegarden.example', 'The tomato seedlings look pale again', p('The ones by the wall are yellow at the edges. I think they get too much water there.', 'Can we look at them together tomorrow at 1? I will bring compost.'), { th: 'seedlings' }],
-  [1, 26 * hr, 'Nisha Rai', 'nisha@himalwool.example', 'Label design for the new shawls', p('Hi! We are a small weaving group in Solukhumbu and we saw your work on the tea boxes.', 'We need a woven label and a hang tag for about 400 shawls. Do you have time in January, and what would it cost?', 'Warmly,<br>Nisha')],
+  [1, 26 * hr, 'Nisha Rai', 'nisha@himalwool.example', 'Label design for the new shawls', p('Hi! We are a small weaving group in Solukhumbu and we saw your work on the tea boxes.', 'We need a woven label and a hang tag for about 400 shawls. Do you have time in January, and what would it cost?', 'Warmly,<br>Nisha'), { first: 1 }],
+  [0, 6.5 * hr, 'Himal Gear Club', 'join@himalgear.example', 'Members get early access this winter', p('Hello! You do not know us yet, but we think you will like our new jackets.'), { first: 1 }],
   [0, 28 * hr, 'City Library', 'desk@citylibrary.example', 'Two books are due on Tuesday', p('“The Snow Leopard” and “Palpasa Café” are due back on Tuesday. You can renew each of them once.'), { read: 1 }],
-  [0, 30 * hr, 'Ujyalo Electricity', 'billing@ujyalo.example', 'Your bill for Mangsir: NPR 1,846', p('Your bill for Mangsir is ready.', 'Amount: <b>NPR 1,846</b><br>Pay before: 8 January'), { labels: ['Bills'], read: 1, files: [['bill-mangsir.pdf', 'application/pdf', 91000]] }],
-  [2, 2 * day, 'Seed Library', 'seeds@tolegarden.example', 'Seed requests close on 3 January', p('You can ask for spring seeds until <b>3 January, 4 pm</b>. After that we share out what is left.'), { labels: ['Planting'], read: 1 }],
+  [0, 30 * hr, 'Ujyalo Electricity', 'billing@ujyalo.example', 'Your bill for Mangsir: NPR 1,846', p('Your bill for Mangsir is ready.', `Amount: <b>NPR 1,846</b><br>Pay before: ${on(9)}`), { labels: ['Bills'], read: 1, files: [['bill-mangsir.pdf', 'application/pdf', 91000]] }],
+  [2, 2 * day, 'Seed Library', 'seeds@tolegarden.example', `Seed requests close on ${on(5)}`, p(`You can ask for spring seeds until <b>${on(5)}, 4 pm</b>. After that we share out what is left.`), { labels: ['Planting'], read: 1 }],
   [1, 2.2 * day, 'Type Weekly', 'letters@typeweekly.example', 'Setting Devanagari next to Latin without shouting', newsletter('Setting Devanagari next to Latin', [['Match the body, not the height', 'The headline of Devanagari sits where Latin capitals end. Align those two and the line stops wobbling.'], ['Give it air', 'Vowel signs above and below need more line spacing than most Latin text gets.']]), { unsub: 1 }],
   [0, 3 * day, 'Suresh Mama', 'suresh.gurung@example.org', 'Photos from the wedding', p('Finally sorted them. The one with Hajurbuwa dancing is number 43, print that one.'), { read: 1, star: 1, files: [['wedding-1.zip', 'application/zip', 18400000]] }],
   [2, 3.1 * day, 'Compost Crew', 'compost@tolegarden.example', 'Volunteers for the winter workshop', p('We need eight people to help neighbours build their first compost bin on 11 and 12 January. Lunch is on us.', 'Reply with the day you prefer.'), { read: 1 }],
@@ -59,14 +61,17 @@ const THREADS = [
   [1, 26 * hr, 'me', '', 'Re: Menu redesign, second round', p('Hi Anil,', 'Here is the second round. I made the photos bigger and dropped the second typeface.', 'Maya'), { th: 'menu', sent: 1, to: ['Anil Shakya', 'anil@timrabistro.example'], files: [['menu-v2.pdf', 'application/pdf', 2400000]] }],
   [1, 50 * hr, 'Anil Shakya', 'anil@timrabistro.example', 'Menu redesign, second round', p('Hi Maya, any news on the second round? The kitchen keeps asking.'), { th: 'menu', read: 1, labels: ['Clients'] }],
   [2, 9 * hr, 'me', '', 'The tomato seedlings look pale again', p('I moved half of them away from the wall. Let us see how they look in a week.'), { th: 'seedlings', sent: 1, to: ['Kiran Lama', 'kiran.lama@tolegarden.example'] }],
-  [0, 2.5 * day, 'me', '', 'Trek in March?', p('Is anyone free in the second week of March? Thinking Mardi Himal, five days.'), { sent: 1, to: ['Didi', 'sarita.gurung@example.org'] }],
+  [1, 6 * day, 'me', '', 'Cover sketches for the poetry series', p('Hello Dipa,', 'Here are three sketches for the first cover. Which direction feels right to you?', 'Maya'), { sent: 1, to: ['Dipa Karki', 'dipa@junkiri.example'] }],
+  [0, 2.5 * day, 'me', '', 'Trek in March?', p('Is anyone free in the second week of March? Thinking Mardi Himal, five days.'), { sent: 1, to: ['Binod Thapa', 'binod.thapa@example.org'] }],
 ];
 
 export function addDemo() {
   tx(() => {
+    // Everyone here is an old acquaintance, apart from the two who write for the first time.
+    for (const m of MAIL) if (!m[6]?.first && m[3]) q("INSERT OR IGNORE INTO senders VALUES (?, 'allow', ?)").run(m[3], Date.now());
     const ids = ACCOUNTS.map(([email, name, color, labels, sig]) => Number(q(
-      "INSERT INTO accounts (email, name, color, auth, labels, signature, synced_at) VALUES (?, ?, ?, 'demo', ?, ?, ?)")
-      .run(email, name, color, JSON.stringify(labels), sig, Date.now()).lastInsertRowid));
+      "INSERT INTO accounts (email, name, color, auth, labels, signature, synced_at, created_at) VALUES (?, ?, ?, 'demo', ?, ?, ?, ?)")
+      .run(email, name, color, JSON.stringify(labels), sig, Date.now(), Date.now() - 30 * hr).lastInsertRowid));
     [...MAIL, ...THREADS].forEach(([a, ago, name, from, subject, html, o = {}], n) => {
       const [email, me] = ACCOUNTS[a], gmid = `demo-${n}`, text = htmlToText(html);
       const { id } = upsertMessage({
@@ -81,4 +86,7 @@ export function addDemo() {
     });
   });
 }
-export const removeDemo = () => q("DELETE FROM accounts WHERE auth = 'demo'").run();
+export function removeDemo() {
+  if (!q("DELETE FROM accounts WHERE auth = 'demo'").run().changes) return;
+  for (const m of MAIL) q('DELETE FROM senders WHERE addr = ?').run(m[3]);
+}

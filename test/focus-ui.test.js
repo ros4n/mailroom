@@ -1,0 +1,102 @@
+// Today, Waiting and New senders in a real browser, on the sample mail.
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { chromium } from 'playwright';
+import { tempData, until } from './helpers.js';
+
+const PORT = 5100 + (process.pid % 90), url = `http://localhost:${PORT}`, errors = [];
+let proc, browser, page, log = '';
+before(async () => {
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, MAILROOM_DATA: tempData() } });
+  for (const s of [proc.stdout, proc.stderr]) s.on('data', (d) => (log += d));
+  await until(() => log.includes('running'), 'server');
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1400, height: 880 } });
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Try it with sample mail' }).click();
+  await page.locator('.row').first().waitFor();
+});
+after(async () => { await browser?.close(); proc.kill(); setTimeout(() => process.exit(), 200); });
+const row = (t) => page.locator('.row', { hasText: t }), folder = (n) => page.locator('.folders').getByRole('button', { name: new RegExp(`^${n}`) });
+const gone = (t) => until(async () => (await row(t).count()) === 0, `${t} to go`), toast = (n) => page.locator('.toast').getByRole('button', { name: n });
+
+test('new senders: a hint in the inbox, allow, block, undo, unblock', async () => {
+  assert.equal(await row('Label design').count(), 0);
+  await page.getByText('2 mails from people who never wrote before.').waitFor();
+  await page.getByRole('button', { name: 'Take a look' }).click();
+  await row('Label design').getByRole('button', { name: 'Allow' }).click();
+  await gone('Label design');
+  await toast('Undo').click();
+  await row('Label design').waitFor();
+  await row('Label design').locator('.row-main').click();
+  await page.locator('.reader').getByText('writes to you for the first time').waitFor();
+  await page.locator('.reader').getByRole('button', { name: 'Allow' }).click();
+  await gone('Label design');
+  await row('Members get early').getByRole('button', { name: 'Block' }).click();
+  await gone('Members get early');
+  await toast('Undo').click();
+  await row('Members get early').waitFor();
+  await row('Members get early').getByRole('button', { name: 'Block' }).click();
+  await page.getByText('Nobody new has written.').waitFor();
+  await page.keyboard.press('i');
+  await row('Label design').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Take a look' }).count(), 0);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByText('Blocked senders (1)').click();
+  await page.getByRole('button', { name: 'Unblock join@himalgear.example' }).click();
+  await until(async () => (await page.getByText('Blocked senders').count()) === 0, 'an empty list');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+});
+test('waiting: a follow-up is ready to send, and it can wait or stop', async () => {
+  await folder('Waiting').click();
+  await page.getByRole('heading', { name: 'Time to follow up' }).waitFor();
+  await page.getByRole('heading', { name: 'Still early' }).waitFor();
+  await row('Cover sketches').getByRole('button', { name: 'Follow up' }).click();
+  await page.locator('.editor', { hasText: 'Hello Dipa,' }).waitFor();
+  assert.match(await page.locator('.editor').innerText(), /follow up on my mail of \d+ \w+ about “Cover sketches for the poetry series”/);
+  assert.equal(await page.getByLabel('Subject').inputValue(), 'Re: Cover sketches for the poetry series');
+  assert.match(await page.locator('.chip').innerText(), /Dipa Karki/);
+  await page.getByRole('button', { name: 'Discard draft' }).click();
+  await row('Cover sketches').getByRole('button', { name: 'Wait longer' }).click();
+  await page.getByText(/Reminder on .+ if nobody answers/).waitFor();
+  await until(async () => (await page.getByRole('heading', { name: 'Time to follow up' }).count()) === 0, 'nothing overdue');
+  await toast('Undo').click();
+  await page.getByRole('heading', { name: 'Time to follow up' }).waitFor();
+  await row('Trek in March').getByRole('button', { name: 'Stop waiting' }).click();
+  await gone('Trek in March');
+  // Asked for again from the mail itself.
+  await folder('Sent').click();
+  await row('Trek in March').locator('.row-main').click();
+  await page.locator('.bar').getByRole('button', { name: 'More' }).click();
+  await page.getByRole('button', { name: 'Remind me if nobody answers' }).click();
+  await folder('Waiting').click();
+  await row('Trek in March').waitFor();
+});
+test('today: grouped by what is needed, done and back again', async () => {
+  await page.keyboard.press('t');
+  await page.getByRole('heading', { name: 'Today', level: 1 }).waitFor();
+  await page.getByRole('heading', { name: 'Dates to keep' }).waitFor();
+  assert.deepEqual(await page.locator('.day h2').allInnerTexts(), ['Sign-in codes', 'Dates to keep', 'Reply to these', 'No answer yet', 'Parcels and pick-ups']);
+  await row('Your bill for Mangsir').getByText(/Pay before/).waitFor();
+  await row('Planting day').getByText(/, 10:15/).waitFor();
+  await row('Label design').getByRole('button', { name: 'Done' }).click();
+  await gone('Label design');
+  await page.keyboard.press('z');
+  await row('Label design').waitFor();
+  await row('Label design').getByRole('button', { name: 'Reply' }).click();
+  await page.locator('.composer .chip', { hasText: 'Nisha Rai' }).waitFor();
+  await page.getByRole('button', { name: 'Discard draft' }).click();
+  await row('Planting day').locator('.row-main').click();
+  await page.keyboard.press('e');
+  await gone('Planting day');
+});
+test('the gate can be switched off', async () => {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByLabel(/write for the first time/).click();
+  await until(async () => (await (await fetch(`${url}/api/state`)).json()).settings.screen === false, 'the setting');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+});
+test('nothing broke in the page along the way', () => { assert.deepEqual(errors, []); });

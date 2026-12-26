@@ -3,10 +3,11 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR, db, getSetting, q, seal, setSetting, tx } from './db.js';
-import { bus, explain, GmailEngine, testLogin } from './engine.js';
+import { DATA_DIR, DEFAULTS, db, prefs, q, seal, setSetting, tx } from './db.js';
+import { bus, explain, GmailEngine, onWake, testLogin } from './engine.js';
 import { DemoEngine, addDemo, removeDemo } from './demo.js';
 import { contacts, counts, listThreads, publicMessage } from './views.js';
+import { heldFrom, isHeld, putMark, setMark, setSender, startScreening, waitOf } from './focus.js';
 import { checkPayload, startOutbox } from './send.js';
 import { oneClick } from './unsubscribe.js';
 import * as oauth from './oauth.js';
@@ -15,7 +16,6 @@ const PORT = Number(process.env.PORT || 4815);
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'web', 'dist');
 const COLORS = ['#1F5FBF', '#C2183C', '#0E7C66', '#7A3FA8', '#A85A00', '#0B7A99', '#4B5A1E', '#A3307E'];
-const DEFAULTS = { theme: 'auto', undoSeconds: 10, blockImages: true, notifications: false, density: 'comfortable' };
 
 const engines = new Map();
 function startEngine(a) {
@@ -53,7 +53,6 @@ const h = (fn) => async (req, res) => { const r = await fn(req, res); if (!res.h
 const accountOf = (id) => { const a = q('SELECT * FROM accounts WHERE id = ?').get(Number(id)); if (!a) throw new Oops('That account is not here any more.', 404); return a; };
 const messageOf = (id) => { const m = q('SELECT * FROM messages WHERE id = ?').get(Number(id)); if (!m) throw new Oops('That message is not here any more.', 404); return m; };
 const engineOf = (id) => engines.get(accountOf(id).id);
-const settings = () => ({ ...DEFAULTS, ...getSetting('prefs', {}) });
 
 // --- State ---------------------------------------------------------------------
 app.get('/api/state', h(() => {
@@ -64,13 +63,15 @@ app.get('/api/state', h(() => {
       id: a.id, email: a.email, name: a.name, color: a.color, auth: a.auth, signature: a.signature, notify: !!a.notify,
       labels: JSON.parse(a.labels), state: engines.get(a.id)?.state, error: engines.get(a.id)?.error, counts: n[a.id] || {}, syncedAt: a.synced_at,
     })),
-    settings: settings(), googleReady: oauth.oauthReady(),
+    settings: prefs(), googleReady: oauth.oauthReady(),
   };
 }));
 app.patch('/api/settings', h((req) => {
-  const next = settings();
+  const next = prefs();
   for (const k of Object.keys(DEFAULTS)) if (typeof req.body[k] === typeof DEFAULTS[k]) next[k] = req.body[k];
   next.undoSeconds = Math.min(60, Math.max(0, next.undoSeconds));
+  next.followDays = Math.min(60, Math.max(1, Math.round(next.followDays)));
+  if (next.screen && !prefs().screen) startScreening(); // whoever wrote while it was off is known now
   setSetting('prefs', next);
 }));
 
@@ -198,7 +199,7 @@ app.get('/api/thread/:account/:thread', h(async (req) => {
   const get = () => q('SELECT * FROM messages WHERE account_id = ? AND thrid = ? AND box = ? AND draft = 0 ORDER BY date').all(a.id, req.params.thread, box);
   let problem = null;
   await Promise.all(get().filter((m) => m.body_state !== 1).map((m) => engines.get(a.id).body(m.id).catch((e) => { problem = explain(e); })));
-  return { messages: get().map(publicMessage), problem };
+  return { messages: get().map(publicMessage), problem, held: box === 'all' && isHeld(a.id, req.params.thread), wait: box === 'all' ? waitOf(a.id, req.params.thread) : null };
 }));
 app.get('/api/messages/:id/files/:i', h(async (req, res) => {
   const m = messageOf(req.params.id), f = await engines.get(m.account_id).attachment(m.id, Number(req.params.i));
@@ -250,21 +251,26 @@ function plan(action, value, a, t, box) {
     default: throw new Oops('Unknown action');
   }
 }
+function carryOut(changes, account, undo) {
+  for (const [kind, val, ids, back] of changes) {
+    if (!ids.length) continue;
+    if (val !== undefined) engines.get(account).change(kind, val, ids);
+    if (back !== undefined) undo.push({ account, kind, value: back, ids });
+  }
+}
 app.post('/api/actions', h((req) => {
   const { action, value, threads } = req.body, undo = [];
   for (const t of threads || []) {
-    const a = accountOf(t.account), e = engines.get(a.id), box = ['spam', 'trash'].includes(t.box) ? t.box : 'all';
+    const a = accountOf(t.account), box = ['spam', 'trash'].includes(t.box) ? t.box : 'all';
     if (action === 'snooze' || action === 'unsnooze') {
       const old = q('SELECT until FROM snoozes WHERE account_id = ? AND thrid = ?').get(a.id, t.thread)?.until;
       setSnooze(a.id, t.thread, action === 'snooze' ? Number(value) : null);
       undo.push({ snooze: { account: a.id, thread: t.thread, until: old || null } });
       continue;
     }
-    for (const [kind, val, ids, back] of plan(action, value, a.id, t.thread, box)) {
-      if (!ids.length) continue;
-      if (val !== undefined) e.change(kind, val, ids);
-      if (back !== undefined) undo.push({ account: a.id, kind, value: back, ids });
-    }
+    const mark = { done: ['today', 1], stopwait: ['wait', 0], waitmore: ['wait', Number(value) || 0] }[action];
+    if (mark) { undo.push({ mark: { account: a.id, thread: t.thread, kind: mark[0], old: setMark(a.id, String(t.thread), ...mark) } }); continue; }
+    carryOut(plan(action, value, a.id, t.thread, box), a.id, undo);
   }
   bus.emit('changed');
   return { undo: undo.reverse() };
@@ -276,11 +282,30 @@ function setSnooze(account, thread, until) {
 app.post('/api/undo', h((req) => {
   for (const u of req.body.undo || []) {
     if (u.snooze) { setSnooze(accountOf(u.snooze.account).id, String(u.snooze.thread), u.snooze.until); continue; }
+    if (u.sender) { setSender(String(u.sender.address), ['allow', 'block'].includes(u.sender.state) ? u.sender.state : null); continue; }
+    if (u.mark) {
+      const { account, thread, kind, old } = u.mark;
+      if (['today', 'wait'].includes(kind)) putMark(accountOf(account).id, String(thread), kind, old && { msg: Number(old.msg), until: Number(old.until) });
+      continue;
+    }
     if (!['seen', 'star', 'inbox', 'move', 'label'].includes(u.kind)) throw new Oops('That can’t be undone.');
     const ids = u.ids.filter((id) => q('SELECT 1 FROM messages WHERE id = ? AND account_id = ?').get(Number(id), Number(u.account)));
     engineOf(u.account).change(u.kind, u.value, ids);
   }
   bus.emit('changed');
+}));
+// Letting a new sender in, or turning them away. What a blocked sender wrote goes to the bin, now and later.
+app.get('/api/senders', h(() => ({ blocked: q("SELECT addr FROM senders WHERE state = 'block' ORDER BY addr").all().map((r) => r.addr) })));
+app.post('/api/senders', h((req) => {
+  const { addresses, state } = req.body, undo = [];
+  if (!Array.isArray(addresses) || !['allow', 'block', null].includes(state)) throw new Oops('Choose Allow or Block.');
+  for (const address of new Set(addresses.map((a) => String(a).toLowerCase()).filter(Boolean))) {
+    const threads = state === 'block' ? heldFrom(address) : [];
+    undo.push({ sender: { address, state: setSender(address, state) } });
+    for (const t of threads) carryOut(plan('trash', undefined, t.account, t.thread, 'all'), t.account, undo);
+  }
+  bus.emit('changed');
+  return { undo: undo.reverse() };
 }));
 app.post('/api/messages/:id/unsubscribe', h(async (req) => {
   const m = messageOf(req.params.id), u = m.unsub && JSON.parse(m.unsub);
@@ -305,7 +330,7 @@ app.post('/api/send', h((req) => {
   try { checkPayload(payload); } catch (e) { throw new Oops(e.message); }
   if (payload.forwardOf && messageOf(payload.forwardOf).account_id !== a.id) delete payload.forwardOf;
   const scheduled = Number(at) > Date.now();
-  const sendAt = scheduled ? Number(at) : Date.now() + settings().undoSeconds * 1000;
+  const sendAt = scheduled ? Number(at) : Date.now() + prefs().undoSeconds * 1000;
   return tx(() => {
     const r = q('INSERT INTO outbox (account_id, payload, send_at, scheduled) VALUES (?, ?, ?, ?)').run(a.id, JSON.stringify(payload), sendAt, +scheduled);
     if (draft) q('DELETE FROM drafts WHERE id = ?').run(Number(draft));
@@ -371,6 +396,7 @@ const snoozer = setInterval(() => {
   }
 }, 10_000);
 
+onWake(() => { for (const e of engines.values()) e.wake?.(); });
 const server = app.listen(PORT, '127.0.0.1', (err) => {
   if (err) { console.error(err.code === 'EADDRINUSE' ? `Port ${PORT} is busy. Mailroom may already be running: http://localhost:${PORT}` : err.message); process.exit(1); }
   console.log(`Mailroom is running at http://localhost:${PORT}\nMail is stored in ${DATA_DIR}`);
