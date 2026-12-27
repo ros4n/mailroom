@@ -79,7 +79,7 @@ test('today: grouped by what is needed, done and back again', async () => {
   await page.keyboard.press('t');
   await page.getByRole('heading', { name: 'Today', level: 1 }).waitFor();
   await page.getByRole('heading', { name: 'Dates to keep' }).waitFor();
-  assert.deepEqual(await page.locator('.day h2').allInnerTexts(), ['Sign-in codes', 'Dates to keep', 'Reply to these', 'No answer yet', 'Parcels and pick-ups']);
+  assert.deepEqual(await page.locator('.day h2').allInnerTexts(), ['Sign-in codes', 'Dates to keep', 'Homework', 'Reply to these', 'No answer yet', 'Parcels and pick-ups']);
   await row('Your bill for Mangsir').getByText(/Pay before/).waitFor();
   await row('Planting day').getByText(/, 10:15/).waitFor();
   await row('Label design').getByRole('button', { name: 'Done' }).click();
@@ -92,6 +92,21 @@ test('today: grouped by what is needed, done and back again', async () => {
   await row('Planting day').locator('.row-main').click();
   await page.keyboard.press('e');
   await gone('Planting day');
+});
+test('classroom: what to hand in, posts and marks', async () => {
+  await folder('Classroom').click();
+  await page.getByRole('heading', { name: 'To hand in' }).waitFor();
+  await row('Poster in two colours').getByText(/^Due /).waitFor();
+  assert.match(await row('Poster in two colours').getByRole('link', { name: 'Open in Classroom' }).getAttribute('href'), /^https:\/\/accounts\.google\.com\/AccountChooser\?continue=https%3A%2F%2Fclassroom\.google\.com%2Fc%2Fsample%2Fa%2Fposter%2Fdetails&Email=/);
+  await row('Poster in two colours').getByRole('button', { name: 'Mark as handed in' }).click();
+  await gone('Poster in two colours');
+  await toast('Undo').click();
+  await row('Poster in two colours').waitFor();
+  await page.getByRole('button', { name: 'Posts', exact: true }).click();
+  await row('The print shop is closed next week').waitFor();
+  await page.getByRole('button', { name: 'All work', exact: true }).click();
+  await row('Business card').getByText('Mark 9/10').waitFor();
+  assert.equal(await page.locator('.row').count(), 3);
 });
 test('the gate can be switched off', async () => {
   await page.getByRole('button', { name: 'Settings' }).click();

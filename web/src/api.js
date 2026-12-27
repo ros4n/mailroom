@@ -87,6 +87,13 @@ export function dueLabel({ at, timed }) {
   const day = days <= 0 ? 'Today' : days === 1 ? 'Tomorrow' : days < 7 ? t.toLocaleDateString(LOCALE, { weekday: 'long' }) : t.toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric', month: 'short' });
   return timed ? `${day}, ${clock(at)}` : day;
 }
+/** Where a piece of Classroom work stands. */
+export function workLabel({ work, due }) {
+  if (work.state === 'marked') return work.mark ? `Mark ${work.mark}` : 'Returned';
+  if (work.state === 'handed') return 'Handed in';
+  if (work.state === 'late') return `Was due ${shortDate(due.at)}`;
+  return due ? `Due ${dueLabel(due).replace(/^To/, 'to')}` : work.state === 'post' ? '' : 'No due date';
+}
 export const waitLabel = (w) => (w.over ? `No answer for ${w.days === 1 ? '1 day' : `${w.days} days`}` : `Reminder ${shortDate(w.due)}`);
 
 /** The heading a mail is listed under: Today, Yesterday, Last 7 days, then the month. */

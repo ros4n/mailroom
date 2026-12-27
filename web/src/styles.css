@@ -154,6 +154,7 @@ label.pick { cursor: pointer; }
 .row:has(.star-btn.on) time { padding-right: 24px; } .row:has(.star-btn):is(:hover, :has(.star-btn:focus-visible)) time { visibility: hidden; }
 .otp { grid-column: 2; justify-self: start; margin-bottom: 11px; }
 .todo { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 11px; } .todo > .quiet:first-child { margin-left: -13px; } .reader-scroll > .notice { margin-inline: 0; } .todo .btn.quiet:hover { background: var(--sheet); }
+.todo a { color: inherit; text-decoration: none; }
 .label { display: inline-block; font-size: 14px; line-height: 1.3; padding: 0 7px; margin-right: 6px; border-radius: 5px; background: var(--pick); color: var(--ink); }
 .label.why { background: none; padding: 0; color: var(--tint); font-weight: 600; }
 .row.current .label:not(.why), .row.selected .label:not(.why) { background: var(--sheet); }

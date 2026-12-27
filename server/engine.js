@@ -434,8 +434,9 @@ export class GmailEngine {
     this.prefetching = true;
     try {
       for (;;) {
-        const rows = q(`SELECT id, uid, remote_box, size FROM (SELECT * FROM messages WHERE account_id = ? AND uid IS NOT NULL ORDER BY date DESC LIMIT ${PREFETCH_COUNT})
-          WHERE body_state = 0 LIMIT 40`).all(this.id);
+        // Classroom mail is always read, however old, because its list is made from the text.
+        const rows = q(`SELECT id, uid, remote_box, size FROM messages WHERE account_id = ? AND uid IS NOT NULL AND body_state = 0 AND (from_addr = 'no-reply@classroom.google.com'
+          OR id IN (SELECT id FROM messages WHERE account_id = ? AND uid IS NOT NULL ORDER BY date DESC LIMIT ${PREFETCH_COUNT})) ORDER BY date DESC LIMIT 40`).all(this.id, this.id);
         if (!rows.length || this.stopped) return;
         const batch = [];
         let size = 0;

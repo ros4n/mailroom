@@ -57,6 +57,15 @@ const MAIL = [
   [2, 8 * day, 'Sunita Maharjan', 'sunita@tolegarden.example', 'Notes on your garden plan', p('A lovely plan. The herb bed needs more sun than that corner gets, so try the south side.', 'Send me the new drawing by the end of the month.'), { read: 1, star: 1 }],
   [0, 1 * day, 'Lucky Prize Desk', 'winner@prize-desk.example', 'You have won a phone', p('Send your bank details to claim it today.'), { box: 'spam' }],
 ];
+const DESK = 'no-reply@classroom.google.com', CLASS = 'Evening Class: Type and Print';
+/** Laid out like Classroom's own mail, with made-up links. */
+const notice = (kind, title, type, id, ...rest) => `${CLASS} <https://classroom.google.com/c/sample>\n${kind}\n\n${title}\n${rest.join('\n')}\nSee details <https://classroom.google.com/c/sample/${type}/${id}/details>`;
+MAIL.push(
+  [0, 1.2 * day, 'Prabin Joshi (Classroom)', DESK, 'New assignment: "Poster in two colours"', '', { read: 1, text: notice('New assignment', 'Poster in two colours', 'a', 'poster', `Due ${on(3)}`, 'A2, print ready, with bleed.') }],
+  [0, 4 * day, 'Prabin Joshi (Classroom)', DESK, 'New assignment: "Collect ten shop signs"', '', { read: 1, text: notice('New assignment', 'Collect ten shop signs', 'a', 'signs', 'Photos are fine.') }],
+  [0, 4.5 * day, 'Prabin Joshi (Classroom)', DESK, 'Marked: "Business card"', '', { read: 1, text: notice('', 'Business card', 'a', 'card', 'Marked', 'Mark: 9/10') }],
+  [0, 5.5 * day, 'Prabin Joshi (Classroom)', DESK, 'New announcement: "The print shop is closed next week"', '', { read: 1, text: notice('New announcement', 'The print shop is closed next week', 'p', 'shop') }],
+);
 const THREADS = [
   [1, 26 * hr, 'me', '', 'Re: Menu redesign, second round', p('Hi Anil,', 'Here is the second round. I made the photos bigger and dropped the second typeface.', 'Maya'), { th: 'menu', sent: 1, to: ['Anil Shakya', 'anil@timrabistro.example'], files: [['menu-v2.pdf', 'application/pdf', 2400000]] }],
   [1, 50 * hr, 'Anil Shakya', 'anil@timrabistro.example', 'Menu redesign, second round', p('Hi Maya, any news on the second round? The kitchen keeps asking.'), { th: 'menu', read: 1, labels: ['Clients'] }],
@@ -73,7 +82,7 @@ export function addDemo() {
       "INSERT INTO accounts (email, name, color, auth, labels, signature, synced_at, created_at) VALUES (?, ?, ?, 'demo', ?, ?, ?, ?)")
       .run(email, name, color, JSON.stringify(labels), sig, Date.now(), Date.now() - 30 * hr).lastInsertRowid));
     [...MAIL, ...THREADS].forEach(([a, ago, name, from, subject, html, o = {}], n) => {
-      const [email, me] = ACCOUNTS[a], gmid = `demo-${n}`, text = htmlToText(html);
+      const [email, me] = ACCOUNTS[a], gmid = `demo-${n}`, text = o.text || htmlToText(html);
       const { id } = upsertMessage({
         account_id: ids[a], gmid, thrid: o.th ? `demo-${o.th}` : gmid, box: o.box || 'all', remote_box: o.box || 'all', uid: null, date: Math.round(Date.now() - ago),
         from_name: o.sent ? me : name, from_addr: o.sent ? email : from, reply_to: '[]',

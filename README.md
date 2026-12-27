@@ -56,6 +56,7 @@ Google shows an "unverified app" warning because the app is private to you: choo
 - **Today** gathers sign-in codes, deadlines and appointments, mail that asks you something, mail nobody answered, and parcels
 - **Waiting** lists mail you sent that has no answer yet. After a few days it says so and has a follow-up ready to edit
 - **New senders** holds mail from people who never wrote to you before, until you allow or block them
+- **Classroom** turns the mail from Google Classroom into a list of what to hand in, with posts, marks and a link to each assignment. Homework with a due date is in Today too
 - All of it is worked out on your computer with plain rules. No mail is sent to an AI service
 
 **Writing**
@@ -101,6 +102,7 @@ Google shows an "unverified app" warning because the app is private to you: choo
 - Mailroom must be running for scheduled mail to go out and for snoozed mail to come back.
 - Snoozes, scheduled mail and drafts written here live in Mailroom, not in Gmail.
 - Today finds dates and questions in English mail. It can miss some, so it does not replace reading your inbox.
+- Classroom is made from the mail Google Classroom sends you, so it needs no extra sign-in and shows only what was mailed (in English). Classroom sends no mail when you hand something in, or when a teacher changes a due date: press **Mark as handed in** yourself, and check the date in Classroom when it matters.
 - New senders starts from the day you add an account: everyone who wrote before that is already known, and so is anyone you have written to and their company. Mail with a sign-in code always comes through. Held mail causes no notification, but the inbox tells you it is there. You can switch this off in Settings.
 - Blocking a sender moves their mail to the Gmail bin, now and whenever they write again. Settings has a list to unblock them.
 - It keeps the newest 1,000 mails per account. **Get older mail** adds 500 at a time.
@@ -149,6 +151,7 @@ rm ~/.config/systemd/user/mailroom.service ~/.local/share/applications/mailroom.
 | `server/index.js` | The local API |
 | `server/send.js` | Sending, undo send and scheduled mail |
 | `server/focus.js` | Today, Waiting and New senders |
+| `server/classroom.js` | Reads the mail from Google Classroom |
 | `server/insight.js` | The rules that find dates and questions in a mail |
 | `server/db.js` | Storage (SQLite) and encryption of passwords |
 | `web/src` | The page (React) |

@@ -151,6 +151,13 @@ CREATE TABLE IF NOT EXISTS marks (
   until INTEGER NOT NULL,
   PRIMARY KEY (account_id, thrid, kind)
 );
+-- Classroom work the user ticked as handed in.
+CREATE TABLE IF NOT EXISTS handed (
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  item TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (account_id, item)
+);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 

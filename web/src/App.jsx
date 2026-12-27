@@ -1,13 +1,13 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlarmClock, Archive, CalendarClock, ChevronDown, Copy, FileText, Hourglass, Inbox, ListTodo, Menu, MailOpen, Paperclip, PenLine, Plus, RefreshCw, Search, Send, Settings as Gear, ShieldAlert, Star, Trash2, UserPlus, X, Files } from 'lucide-react';
-import { clock, dayGroup, del, dueLabel, get, initial, marksFor, post, shortDate, waitLabel, useGooglePhoto as fetchGooglePhoto, who } from './api.js';
+import { AlarmClock, Archive, CalendarClock, ChevronDown, Copy, FileText, Hourglass, Inbox, ListTodo, Menu, MailOpen, Paperclip, PenLine, Plus, RefreshCw, Search, Send, Settings as Gear, ShieldAlert, Star, Trash2, UserPlus, X, Files, GraduationCap } from 'lucide-react';
+import { clock, dayGroup, del, dueLabel, get, initial, marksFor, post, shortDate, waitLabel, useGooglePhoto as fetchGooglePhoto, who, workLabel } from './api.js';
 import { Dialog, EVERYONE, IconButton, LaterMenu, Mark, paintTitleBar, Popover, Resizer } from './ui.jsx';
 import { Reader } from './Reader.jsx';
 import { Composer, startMail } from './Composer.jsx';
 import { AddAccount, Settings, Welcome } from './Accounts.jsx';
 
 const FOLDERS = [
-  ['today', 'Today', ListTodo], ['inbox', 'Inbox', Inbox], ['screen', 'New senders', UserPlus], ['waiting', 'Waiting', Hourglass], ['starred', 'Starred', Star], ['snoozed', 'Snoozed', AlarmClock], ['sent', 'Sent', Send], ['drafts', 'Drafts', FileText],
+  ['today', 'Today', ListTodo], ['inbox', 'Inbox', Inbox], ['classroom', 'Classroom', GraduationCap], ['screen', 'New senders', UserPlus], ['waiting', 'Waiting', Hourglass], ['starred', 'Starred', Star], ['snoozed', 'Snoozed', AlarmClock], ['sent', 'Sent', Send], ['drafts', 'Drafts', FileText],
   ['outbox', 'Scheduled', CalendarClock], ['all', 'All mail', Files], ['spam', 'Spam', ShieldAlert], ['trash', 'Bin', Trash2],
 ];
 const EXTRA = new Set(['screen', 'outbox', 'all', 'spam', 'trash']); // folders kept behind More
@@ -15,10 +15,11 @@ const POPS_UP = new Set(['screen', 'outbox']); // unless there is something in t
 const SIDE = { min: 148, slim: 68, max: 380, reset: 212 }, LIST = { min: 290, max: 760, reset: 400 }, READER = 380;
 const remembered = (() => { try { return JSON.parse(localStorage.getItem('layout')) || {}; } catch { return {}; } })();
 const FILTERS = [['', 'All'], ['unread', 'Unread'], ['people', 'People'], ['newsletters', 'Newsletters'], ['files', 'Files']];
+const CLASS_FILTERS = [['', 'To do'], ['posts', 'Posts'], ['work', 'All work']];
 const EMPTY = {
   today: 'Nothing needs you today.', screen: 'Nobody new has written.', waiting: 'Everyone has answered. Mail you send shows up here until someone replies.',
   inbox: 'Nothing left in the inbox.', starred: 'Star a mail to keep it at hand here.', snoozed: 'Snoozed mail waits here until its time comes.', sent: 'Nothing sent yet.',
-  drafts: 'No drafts.', outbox: 'Nothing scheduled. Use the clock next to Send to send a mail later.', all: 'No mail yet.', spam: 'No spam.', trash: 'The bin is empty.',
+  classroom: 'Nothing to hand in.', drafts: 'No drafts.', outbox: 'Nothing scheduled. Use the clock next to Send to send a mail later.', all: 'No mail yet.', spam: 'No spam.', trash: 'The bin is empty.',
 };
 const DONE = {
   archive: 'Archived', trash: 'Moved to bin', spam: 'Reported as spam', snooze: 'Snoozed', unsnooze: 'Back in the inbox', restore: 'Moved to inbox', inbox: 'Moved to inbox',
@@ -31,8 +32,12 @@ const SHORTCUTS = [['J / K', 'Next / previous mail'], ['Enter', 'Open'], ['E', '
 const keyOf = (t) => `${t.account}/${t.thread}`;
 
 /** What can be done about a mail right from Today, Waiting or New senders. */
-function Todo({ t, act, judge, answer, waitUntil }) {
+function Todo({ t, act, judge, answer, waitUntil, handIn }) {
   const b = (label, run, quiet) => <button key={label} type="button" className={`btn small ${quiet ? 'quiet' : ''}`} onClick={run}>{label}</button>;
+  if (t.work) return (
+    <span className="todo">{t.work.link && <a className="btn small" href={t.work.link} target="_blank" rel="noopener noreferrer">Open in Classroom</a>}
+      {!['post', 'marked'].includes(t.work.state) && b(t.work.state === 'handed' ? 'Not handed in yet' : 'Mark as handed in', () => handIn(t), true)}</span>
+  );
   const done = b('Done', () => act('done', [t]), true);
   const list = t.todo === 'new' ? [b('Allow', () => judge([t.sender], 'allow')), b('Block', () => judge([t.sender], 'block'), true)]
     : t.todo === 'wait' ? [t.wait.over && b('Follow up', () => answer('followup', t)), t.wait.over && b('Wait longer', () => act('waitmore', [t], waitUntil()), true), b('Stop waiting', () => act('stopwait', [t]), true)]
@@ -41,8 +46,9 @@ function Todo({ t, act, judge, answer, waitUntil }) {
 }
 
 function Row({ t, account, current, selected, selecting, showAccount, folder, compact, open, toggle, act, say, ...todo }) {
-  const why = t.due ? dueLabel(t.due) : t.wait && waitLabel(t.wait);
-  const out = folder === 'sent' || t.onlySent, names = out ? `To ${t.to.join(', ')}` : t.names.join(', ');
+  const byClass = t.work && t.group === t.work.course; // the class is in the heading already
+  const why = t.work ? workLabel(t) : t.due ? dueLabel(t.due) : t.wait && waitLabel(t.wait);
+  const out = folder === 'sent' || t.onlySent, names = t.work ? (byClass ? t.work.teacher : t.work.course || t.work.teacher) : out ? `To ${t.to.join(', ')}` : t.names.join(', ');
   const face = initial(out ? t.to[0] : t.names.find((n) => n !== 'me') || t.names[0]);
   return (
     <li className={`row ${t.unread ? 'unread' : ''} ${current ? 'current' : ''} ${selected ? 'selected' : ''} ${compact ? 'compact' : ''}`} data-key={keyOf(t)} style={{ '--c': account.color }}>
@@ -50,8 +56,8 @@ function Row({ t, account, current, selected, selecting, showAccount, folder, co
         <i className={`face ${t.unread ? '' : 'read'}`} title={account.email} aria-hidden="true">{face}</i></label>
       <button type="button" className="row-main" onClick={() => open(t)} aria-current={current || undefined}>
         <span className="row-top"><span className="names">{names}</span>{t.count > 1 && <span className="count">{t.count}</span>}{t.files && <Paperclip size={14} aria-label="Has files" />}<time>{t.snoozed && folder === 'snoozed' ? `${shortDate(t.snoozed)}, ${clock(t.snoozed)}` : shortDate(t.last)}</time></span>
-        <span className="subj">{(t.unread || showAccount) && <span className="sr">{t.unread && 'Unread. '}{showAccount && `In ${account.email}. `}</span>}{t.subject || 'No subject'}</span>
-        {(!compact || why) && <span className="snip">{why ? <span className="label why">{why}</span> : t.labels.map((l) => <span key={l} className="label">{l}</span>)}{t.due && t.due.text !== t.subject ? t.due.text : t.snippet}</span>}
+        <span className="subj">{(t.unread || showAccount) && <span className="sr">{t.unread && 'Unread. '}{showAccount && `In ${account.email}. `}</span>}{t.work?.title || t.subject || 'No subject'}</span>
+        {(!compact || why) && <span className="snip">{why ? <span className="label why">{why}</span> : t.labels.map((l) => <span key={l} className="label">{l}</span>)}{t.work ? [!byClass && t.work.teacher, t.work.words].filter(Boolean).join(': ') : t.due && t.due.text !== t.subject ? t.due.text : t.snippet}</span>}
       </button>
       <span className="row-side">
         <button type="button" className={`star-btn ${t.starred ? 'on' : ''}`} aria-label={t.starred ? 'Remove star' : 'Star'} aria-pressed={t.starred} onClick={() => act(t.starred ? 'unstar' : 'star', [t])}><Star size={17} /></button>
@@ -196,6 +202,12 @@ export default function App() {
       refresh();
     } catch (e) { say(e.message, { bad: true }); }
   };
+  /** Ticks Classroom work as handed in, or takes the tick away. */
+  const handIn = async (t) => {
+    const on = t.work.state !== 'handed';
+    try { const r = await post('/classroom/handed', { account: t.account, item: t.work.id, on }); undo.current = r.undo; say(on ? 'Ticked as handed in' : 'Back on the to-do list', { undo: r.undo }); refresh(); }
+    catch (e) { say(e.message, { bad: true }); }
+  };
   const runUndo = async (u) => {
     if (!u) return;
     undo.current = null; setToast(null);
@@ -302,7 +314,7 @@ export default function App() {
         <IconButton icon={X} label="Close menu" className="nav-close" onClick={() => setNav(false)} />
         <button type="button" className="btn primary write-btn" onClick={() => { setNav(false); write('new'); }} title="Write (C)"><PenLine size={17} /><span className="name">Write</span></button>
         <ul className="folders">
-          {FOLDERS.filter(([id]) => more || !EXTRA.has(id) || (view.folder === id && !view.label && !query) || (POPS_UP.has(id) && count(id) > 0)).map(([id, name, Icon]) => { const n = { today: count('today'), screen: count('screen'), waiting: count('waiting'), inbox: count('inbox'), drafts: count('drafts'), outbox: count('outbox'), snoozed: count('snoozed'), spam: count('spam') }[id], on = view.folder === id && !view.label && !query;
+          {FOLDERS.filter(([id]) => more || !EXTRA.has(id) || (view.folder === id && !view.label && !query) || (POPS_UP.has(id) && count(id) > 0)).filter(([id]) => id !== 'classroom' || view.folder === id || count('classes') > 0).map(([id, name, Icon]) => { const n = { today: count('today'), screen: count('screen'), waiting: count('waiting'), inbox: count('inbox'), classroom: count('classroom'), drafts: count('drafts'), outbox: count('outbox'), snoozed: count('snoozed'), spam: count('spam') }[id], on = view.folder === id && !view.label && !query;
             return <li key={id}><button type="button" className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} title={name} onClick={() => go({ folder: id })}><Icon size={18} strokeWidth={1.9} /><span className="name">{name}</span>{n > 0 && <span className="n">{n}</span>}</button></li>; })}
           <li><button type="button" className={`more ${more ? 'open' : ''}`} aria-expanded={more} title={more ? 'Fewer folders' : 'More folders'} onClick={() => setMore(!more)}><ChevronDown size={18} strokeWidth={1.9} /><span className="name">{more ? 'Less' : 'More'}</span></button></li>
         </ul>
@@ -324,7 +336,7 @@ export default function App() {
             {inBin && threads.length > 0 && <button type="button" className="btn small quiet" onClick={() => act('delete', threads)}>Delete all shown</button>}
             {view.folder === 'screen' && !query && !view.label && threads.length > 1 && <button type="button" className="btn small quiet" onClick={() => judge([...new Set(threads.map((t) => t.sender))], 'allow')}>Allow all</button>}</div>
         )}
-        {['inbox', 'all'].includes(view.folder) && !view.label && !query && !chosen.length && <div className="filters" role="group" aria-label="Show">{FILTERS.map(([v, n]) => <button key={v} type="button" className={view.filter === v ? 'on' : ''} aria-pressed={view.filter === v} onClick={() => { setView((x) => ({ ...x, filter: v })); setLimit(60); }}>{n}</button>)}</div>}
+        {['inbox', 'all', 'classroom'].includes(view.folder) && !view.label && !query && !chosen.length && <div className="filters" role="group" aria-label="Show">{(view.folder === 'classroom' ? CLASS_FILTERS : FILTERS).map(([v, n]) => <button key={v} type="button" className={view.filter === v ? 'on' : ''} aria-pressed={view.filter === v} onClick={() => { setView((x) => ({ ...x, filter: v })); setLimit(60); }}>{n}</button>)}</div>}
         {view.folder === 'inbox' && !view.label && !query && count('screen') > 0 && <div className="notice"><span>{count('screen') === 1 ? 'Someone new has written to you.' : `${count('screen')} mails from people who never wrote before.`}</span>
           <button type="button" className="btn small" onClick={() => go({ folder: 'screen' })}>Take a look</button></div>}
         {demo && <div className="notice"><span><b>This is sample mail.</b> Add your Gmail to see your own.</span>
@@ -337,16 +349,16 @@ export default function App() {
           <ul className="rows">
             {isList ? threads.map((t, i) => {
               const heading = (x) => x.group || (byDay && dayGroup(x.last)), a = byId.get(t.account), day = heading(t);
-              return a && <Fragment key={keyOf(t)}>{day && (!i || day !== heading(threads[i - 1])) && <li className="day"><h2>{day}</h2></li>}
-                <Row t={t} account={a} current={keyOf(t) === current} selected={picked.has(keyOf(t))} selecting={picked.size > 0} showAccount={!scope && accounts.length > 1} folder={view.folder} compact={state.settings.density === 'compact'} open={open} toggle={toggle} act={act} say={say} judge={judge} answer={answer} waitUntil={waitUntil} /></Fragment>; })
+              return a && <Fragment key={keyOf(t) + (t.work?.id || '')}>{day && (!i || day !== heading(threads[i - 1])) && <li className="day"><h2>{day}</h2></li>}
+                <Row t={t} account={a} current={keyOf(t) === current} selected={picked.has(keyOf(t))} selecting={picked.size > 0} showAccount={!scope && accounts.length > 1} folder={view.folder} compact={state.settings.density === 'compact'} open={open} toggle={toggle} act={act} say={say} judge={judge} answer={answer} waitUntil={waitUntil} handIn={handIn} /></Fragment>; })
               : <DraftRows list={extra} accounts={accounts} marks={marks} outbox={view.folder === 'outbox'} onOpen={openDraft} onCancel={(d) => takeBack(d.id)} onRetry={(d) => post(`/outbox/${d.id}/retry`).then(refresh)} onDelete={(d) => del(d.gmail ? `/drafts/gmail/${d.gmail}` : `/drafts/${d.id}`).then(refresh)} />}
           </ul>
-          {loaded && (isList ? !threads.length : !extra.length) && !syncing.length && <p className="empty">{query ? 'No matches in the mail stored here.' : view.filter ? 'Nothing matches this filter.' : view.label ? 'No mail with this label.' : EMPTY[view.folder]}</p>}
+          {loaded && (isList ? !threads.length : !extra.length) && !syncing.length && <p className="empty">{query ? 'No matches in the mail stored here.' : view.filter ? (view.folder === 'classroom' ? 'Nothing from Classroom here yet.' : 'Nothing matches this filter.') : view.label ? 'No mail with this label.' : EMPTY[view.folder]}</p>}
           <div className="list-end">
             {query && !remote && <button type="button" className="btn" disabled={searching} onClick={searchGmail}>{searching ? 'Searching Gmail…' : 'Search older mail in Gmail'}</button>}
             {remote && <p className="dim">These results came from Gmail.</p>}
             {isList && !query && list.more && <button type="button" className="btn" onClick={() => setLimit((l) => l + 100)}>Show more</button>}
-            {isList && !query && !list.more && threads.length > 0 && !inBin && !['today', 'waiting', 'screen'].includes(view.folder) && accounts.some((a) => a.auth !== 'demo') && <button type="button" className="btn quiet" disabled={loadingOlder} onClick={older}>{loadingOlder ? 'Getting older mail…' : 'Get older mail from Gmail'}</button>}
+            {isList && !query && !list.more && threads.length > 0 && !inBin && !['today', 'waiting', 'screen', 'classroom'].includes(view.folder) && accounts.some((a) => a.auth !== 'demo') && <button type="button" className="btn quiet" disabled={loadingOlder} onClick={older}>{loadingOlder ? 'Getting older mail…' : 'Get older mail from Gmail'}</button>}
           </div>
         </div>
       </main>

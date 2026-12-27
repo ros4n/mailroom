@@ -1,5 +1,6 @@
 // The three lists that say what needs doing: new senders, sent mail without an answer, and Today.
 // They are worked out from the stored mail each time. Only the user's own decisions are saved.
+import { classroom, isClassroom, noticeOf, toDo } from './classroom.js';
 import { db, getSetting, prefs, q, setSetting } from './db.js';
 import { asks, findDates, isAutoReply, isBounce, isMailing, isParcel, isRobot, ownWords } from './insight.js';
 
@@ -124,7 +125,7 @@ export function waiting(all = conversations()) {
 export const waitOf = (account, thread) => waiting().find((w) => w.account_id === account && w.thrid === thread)?.wait || null;
 
 // --- Today ---------------------------------------------------------------------------
-const GROUPS = { code: 'Sign-in codes', date: 'Dates to keep', reply: 'Reply to these', wait: 'No answer yet', parcel: 'Parcels and pick-ups' };
+const GROUPS = { code: 'Sign-in codes', date: 'Dates to keep', class: 'Homework', reply: 'Reply to these', wait: 'No answer yet', parcel: 'Parcels and pick-ups' };
 const ORDER = Object.keys(GROUPS), WAIT_SHOWN = 5;
 
 /** Everything that wants something from the user: [{ account_id, thrid, d, todo, group, due?, wait? }] */
@@ -134,7 +135,7 @@ export function today(account = null) {
   const away = new Set(q('SELECT account_id, thrid FROM snoozes UNION SELECT account_id, thrid FROM held').all().map(keyOf));
   for (const [k, t] of all) {
     const last = t.at(-1);
-    if ((account && last.account_id !== account) || away.has(k) || !t.some((m) => m.inbox) || done.get(k)?.msg === last.id) continue;
+    if ((account && last.account_id !== account) || away.has(k) || !t.some((m) => m.inbox) || done.get(k)?.msg === last.id || t.every((m) => isClassroom(m.from_addr) && noticeOf(m).kind !== 'post')) continue;
     const add = (todo, more) => out.push({ account_id: last.account_id, thrid: last.thrid, d: last.date, todo, group: GROUPS[todo], ...more });
     const wrote = t.some((m) => m.sent); // someone the user writes with is a person, whatever their mail looks like
     const person = t.findLast((m) => m.sent || !(m.bulk || isRobot(m.from_addr) || isAutoReply(m.subject) || (!wrote && noteOn(m).mailing)));
@@ -147,6 +148,8 @@ export function today(account = null) {
     else if (owed) add('reply');
     else if (t.some((m) => !m.sent && now - m.date < 5 * DAY && noteOn(m).parcel)) add('parcel');
   }
+  // Homework stays until it is ticked, also when its mail is archived.
+  for (const w of toDo(classroom(account).work)) if (w.work.state === 'due' && w.due.at < midnight + 15 * DAY && !away.has(keyOf(w))) out.push({ ...w, todo: 'class', group: GROUPS.class });
   const taken = new Set(out.map(keyOf)), late = waiting(all).filter((w) => w.wait.over && (!account || w.account_id === account) && !taken.has(keyOf(w)));
   const group = late.length > WAIT_SHOWN ? `${GROUPS.wait} (${WAIT_SHOWN} of ${late.length})` : GROUPS.wait;
   out.push(...late.slice(0, WAIT_SHOWN).map((w) => ({ ...w, todo: 'wait', group })));

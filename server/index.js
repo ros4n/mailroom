@@ -8,6 +8,7 @@ import { bus, explain, GmailEngine, onWake, testLogin } from './engine.js';
 import { DemoEngine, addDemo, removeDemo } from './demo.js';
 import { contacts, counts, listThreads, publicMessage } from './views.js';
 import { heldFrom, isHeld, putMark, setMark, setSender, startScreening, waitOf } from './focus.js';
+import { setHanded } from './classroom.js';
 import { checkPayload, startOutbox } from './send.js';
 import { oneClick } from './unsubscribe.js';
 import * as oauth from './oauth.js';
@@ -283,6 +284,7 @@ app.post('/api/undo', h((req) => {
   for (const u of req.body.undo || []) {
     if (u.snooze) { setSnooze(accountOf(u.snooze.account).id, String(u.snooze.thread), u.snooze.until); continue; }
     if (u.sender) { setSender(String(u.sender.address), ['allow', 'block'].includes(u.sender.state) ? u.sender.state : null); continue; }
+    if (u.handed) { setHanded(accountOf(u.handed.account).id, String(u.handed.item), !!u.handed.on); continue; }
     if (u.mark) {
       const { account, thread, kind, old } = u.mark;
       if (['today', 'wait'].includes(kind)) putMark(accountOf(account).id, String(thread), kind, old && { msg: Number(old.msg), until: Number(old.until) });
@@ -293,6 +295,13 @@ app.post('/api/undo', h((req) => {
     engineOf(u.account).change(u.kind, u.value, ids);
   }
   bus.emit('changed');
+}));
+app.post('/api/classroom/handed', h((req) => {
+  const a = accountOf(req.body.account), item = String(req.body.item || ''), on = !!req.body.on;
+  if (!item) throw new Oops('That work is not here any more.', 404);
+  setHanded(a.id, item, on);
+  bus.emit('changed');
+  return { undo: [{ handed: { account: a.id, item, on: !on } }] };
 }));
 // Letting a new sender in, or turning them away. What a blocked sender wrote goes to the bin, now and later.
 app.get('/api/senders', h(() => ({ blocked: q("SELECT addr FROM senders WHERE state = 'block' ORDER BY addr").all().map((r) => r.addr) })));

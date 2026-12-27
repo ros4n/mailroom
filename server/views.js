@@ -1,4 +1,5 @@
 import { q, db } from './db.js';
+import { classroom, classroomList, toDo } from './classroom.js';
 import { holdNew, today, waiting } from './focus.js';
 
 const FOLDERS = {
@@ -50,7 +51,7 @@ export function parseQuery(text) {
 
 export function listThreads({ account, folder = 'inbox', filter, label, query, ids, limit = 60 }) {
   holdNew();
-  if (!ids && !query && !label && (folder === 'today' || folder === 'waiting')) return focusList(folder, account);
+  if (!ids && !query && !label && ['today', 'waiting', 'classroom'].includes(folder)) return focusList(folder, account, filter);
   const where = ['m.draft = 0'], args = [];
   if (ids) { where.push(`m.id IN (SELECT value FROM json_each(?))`); args.push(JSON.stringify(ids)); }
   else if (query) { const p = parseQuery(query); if (!p.where.length) return { threads: [], more: false }; where.push("m.box <> 'spam'", ...p.where); args.push(...p.args); }
@@ -67,9 +68,9 @@ export function listThreads({ account, folder = 'inbox', filter, label, query, i
   return { threads, more: hits.length > n };
 }
 
-/** Today and Waiting: conversations with the reason they are listed. */
-function focusList(folder, account) {
-  const rows = folder === 'today' ? today(account) : waiting().filter((w) => !account || w.account_id === account)
+/** Today, Waiting and Classroom: conversations with the reason they are listed. */
+function focusList(folder, account, filter) {
+  const rows = folder === 'today' ? today(account) : folder === 'classroom' ? classroomList(filter, account) : waiting().filter((w) => !account || w.account_id === account)
     .map((w) => ({ ...w, todo: 'wait', group: w.wait.over ? 'Time to follow up' : 'Still early' }));
   const threads = rows.map(({ account_id, thrid, d, ...why }) => { const t = summary({ account_id, thrid, d }, 'all'); return t && { ...t, ...why }; });
   return { threads: threads.filter(Boolean), more: false };
@@ -119,6 +120,9 @@ export function counts() {
   const tally = (key, rows) => { for (const r of rows) { const c = (by[r.account_id] ||= {}); c[key] = (c[key] || 0) + 1; } };
   tally('screen', q('SELECT account_id FROM held').all());
   tally('waiting', waiting().filter((w) => w.wait.over));
+  const { work, posts } = classroom();
+  tally('classes', [...work, ...posts]); // Classroom is only offered to people who get its mail
+  tally('classroom', toDo(work).filter((w) => w.work.state !== 'late'));
   tally('today', today().filter((t) => t.todo !== 'wait')); // those are counted under Waiting
   return by;
 }
