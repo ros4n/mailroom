@@ -62,7 +62,7 @@ app.get('/api/state', h(() => {
     accounts: q('SELECT * FROM accounts ORDER BY id').all().map((a) => ({
       photo: q('SELECT data FROM account_photos WHERE account_id = ?').get(a.id)?.data ?? null, // '' when the user wants none
       id: a.id, email: a.email, name: a.name, color: a.color, auth: a.auth, signature: a.signature, notify: !!a.notify,
-      labels: JSON.parse(a.labels), state: engines.get(a.id)?.state, error: engines.get(a.id)?.error, counts: n[a.id] || {}, syncedAt: a.synced_at,
+      labels: JSON.parse(a.labels), state: engines.get(a.id)?.state, error: engines.get(a.id)?.error, retryAt: engines.get(a.id)?.retryAt ?? null, counts: n[a.id] || {}, syncedAt: a.synced_at,
     })),
     settings: prefs(), googleReady: oauth.oauthReady(),
   };
@@ -151,7 +151,10 @@ app.post('/api/accounts/:id/labels', h(async (req) => {
   await engineOf(req.params.id).createLabel(name);
   bus.emit('changed');
 }));
-app.post('/api/refresh', h(() => { for (const e of engines.values()) e.sync(true); }));
+app.post('/api/refresh', h(() => { for (const e of engines.values()) e.retryNow?.(); }));
+app.post('/api/accounts/:id/retry', h((req) => { engineOf(req.params.id).retryNow?.(); }));
+// The browser noticed that the internet is back.
+app.post('/api/online', h(() => reconnect()));
 app.post('/api/demo', h(() => {
   if (q("SELECT 1 FROM accounts WHERE auth <> 'demo'").get()) throw new Oops('Sample mail is only for trying Mailroom before you add an account.');
   dropDemo(); addDemo();
@@ -405,7 +408,8 @@ const snoozer = setInterval(() => {
   }
 }, 10_000);
 
-onWake(() => { for (const e of engines.values()) e.wake?.(); });
+function reconnect() { for (const e of engines.values()) e.wake?.(); }
+onWake(reconnect);
 const server = app.listen(PORT, '127.0.0.1', (err) => {
   if (err) { console.error(err.code === 'EADDRINUSE' ? `Port ${PORT} is busy. Mailroom may already be running: http://localhost:${PORT}` : err.message); process.exit(1); }
   console.log(`Mailroom is running at http://localhost:${PORT}\nMail is stored in ${DATA_DIR}`);

@@ -162,17 +162,18 @@ export function Composer({ start, accounts, marks, say, onClose, onSent }) {
       </ul>}
       {error && <p className="notice bad" role="alert">{error}</p>}
       <footer>
-        <div className="split"><button type="submit" className="btn primary" disabled={sending}>{sending ? 'Sending…' : 'Send'}</button>
-          <Popover up label="Send later" button={(p) => <button type="button" className="btn primary split-more" aria-label="Send later" title="Send later" disabled={sending} {...p}><Clock size={17} /></button>}>
-            {(shut) => <><LaterMenu verb="Schedule" onPick={(t) => { shut(); send(t); }} /><p className="menu-note">Mailroom has to be running at that time.</p></>}
-          </Popover></div>
+        <button type="submit" className="btn primary send" disabled={sending}>{sending ? 'Sending…' : 'Send'}</button>
         <IconButton icon={Bold} label="Bold" onMouseDown={(e) => e.preventDefault()} onClick={() => format('bold')} />
         <IconButton icon={Italic} label="Italic" onMouseDown={(e) => e.preventDefault()} onClick={() => format('italic')} />
         <IconButton icon={List} label="List" onMouseDown={(e) => e.preventDefault()} onClick={() => format('insertUnorderedList')} />
         <IconButton icon={Link} label="Link" onMouseDown={(e) => e.preventDefault()} onClick={link} />
         <IconButton icon={Paperclip} label="Attach files" onClick={() => pick.current.click()} />
         <input ref={pick} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
-        <span className="grow" /><IconButton icon={Trash2} label="Discard draft" onClick={discard} />
+        <span className="grow" />
+        <Popover up align="right" label="Send later" button={(p) => <IconButton icon={Clock} label="Send later" disabled={sending} {...p} />}>
+          {(shut) => <><LaterMenu verb="Schedule" onPick={(t) => { shut(); send(t); }} /><p className="menu-note">Mailroom has to be running at that time.</p></>}
+        </Popover>
+        <IconButton icon={Trash2} label="Discard draft" onClick={discard} />
       </footer>
     </form>
   );

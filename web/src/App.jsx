@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlarmClock, Archive, CalendarClock, ChevronDown, Copy, FileText, Hourglass, Inbox, ListTodo, Menu, MailOpen, Paperclip, PenLine, Plus, RefreshCw, Search, Send, Settings as Gear, ShieldAlert, Star, Trash2, UserPlus, X, Files, GraduationCap } from 'lucide-react';
 import { clock, dayGroup, del, dueLabel, get, initial, marksFor, post, shortDate, waitLabel, useGooglePhoto as fetchGooglePhoto, who, workLabel } from './api.js';
-import { Dialog, EVERYONE, IconButton, LaterMenu, Mark, paintTitleBar, Popover, Resizer } from './ui.jsx';
+import { Countdown, Dialog, EVERYONE, IconButton, LaterMenu, Mark, paintTitleBar, Popover, Resizer } from './ui.jsx';
 import { Reader } from './Reader.jsx';
 import { Composer, startMail } from './Composer.jsx';
 import { AddAccount, Settings, Welcome } from './Accounts.jsx';
@@ -19,7 +19,7 @@ const CLASS_FILTERS = [['', 'To do'], ['posts', 'Posts'], ['work', 'All work']];
 const EMPTY = {
   today: 'Nothing needs you today.', screen: 'Nobody new has written.', waiting: 'Everyone has answered. Mail you send shows up here until someone replies.',
   inbox: 'Nothing left in the inbox.', starred: 'Star a mail to keep it at hand here.', snoozed: 'Snoozed mail waits here until its time comes.', sent: 'Nothing sent yet.',
-  classroom: 'Nothing to hand in.', drafts: 'No drafts.', outbox: 'Nothing scheduled. Use the clock next to Send to send a mail later.', all: 'No mail yet.', spam: 'No spam.', trash: 'The bin is empty.',
+  classroom: 'Nothing to hand in.', drafts: 'No drafts.', outbox: 'Nothing scheduled. To send a mail later, use the clock at the bottom of the mail you write.', all: 'No mail yet.', spam: 'No spam.', trash: 'The bin is empty.',
 };
 const DONE = {
   archive: 'Archived', trash: 'Moved to bin', spam: 'Reported as spam', snooze: 'Snoozed', unsnooze: 'Back in the inbox', restore: 'Moved to inbox', inbox: 'Moved to inbox',
@@ -138,11 +138,13 @@ export default function App() {
       }
       live.current.refresh();
     });
+    const online = () => post('/online').catch(() => {});
+    window.addEventListener('online', online);
     const u = new URLSearchParams(location.search);
     if (u.get('added')) say(`${u.get('added')} added. Bringing in your mail…`);
     if (u.get('problem')) say(u.get('problem'), { bad: true, ms: 15000 });
     if (location.search) history.replaceState(null, '', '/');
-    return () => es.close();
+    return () => { es.close(); window.removeEventListener('online', online); };
   }, []);
 
   // An account without a picture gets its Google photo by itself, once its mail is here.
@@ -295,7 +297,8 @@ export default function App() {
   return (
     <div className={`app tone ${thread ? 'reading' : ''} ${nav ? 'nav-open' : ''} ${side < SIDE.min ? 'slim' : ''}`} style={{ '--accent': tone, '--side': `${side}px`, '--list': `${listWidth}px`, '--reader': `${READER}px` }}>
       <header className="top">
-        <div className="brand"><IconButton icon={Menu} label="Menu" className="nav-btn" onClick={() => setNav(true)} /><img src="/icon.svg?v=2" alt="" width="28" height="28" /><b className="wordmark">Mailroom</b></div>
+        <div className="brand"><IconButton icon={Menu} label="Menu" className="nav-btn" onClick={() => setNav(true)} /><img src="/icon.svg?v=2" alt="" width="28" height="28" /><b className="wordmark">Mailroom</b>
+          <IconButton icon={RefreshCw} label="Check for new mail" className={`refresh ${syncing.length ? 'spin' : ''}`} onClick={() => post('/refresh').then(() => say('Checking for new mail')).catch((e) => say(e.message, { bad: true }))} /></div>
         <nav className="tabs" aria-label="Accounts">
           <button type="button" className={`tab ${!scope ? 'on' : ''}`} aria-current={!scope || undefined} title="All accounts (0)" onClick={() => go({ account: null })}><span className="name">All accounts</span>{total > 0 && <span className="n">{total}</span>}</button>
           {accounts.map((a, i) => <button key={a.id} type="button" className={`tab ${scope?.id === a.id ? 'on' : ''}`} aria-current={scope?.id === a.id || undefined} title={a.error || (i < 9 ? `${a.email} (${i + 1})` : a.email)} onClick={() => go({ account: a.id })}>
@@ -307,7 +310,6 @@ export default function App() {
           <input ref={searchBox} type="search" value={text} placeholder={scope ? 'Search this account' : 'Search mail'} aria-label="Search mail" title="Try from:asha, is:unread, has:attachment, after:2026-12-01"
             onChange={(e) => { setText(e.target.value); if (!e.target.value) { setQuery(''); setRemote(null); } }} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setText(''); setQuery(''); setRemote(null); e.target.blur(); } }} />
         </form>
-        <IconButton icon={RefreshCw} label="Check for new mail" className={`refresh ${syncing.length ? 'spin' : ''}`} onClick={() => post('/refresh').then(() => say('Checking for new mail')).catch((e) => say(e.message, { bad: true }))} />
       </header>
 
       <nav className="side" aria-label="Folders">
@@ -343,7 +345,7 @@ export default function App() {
           <button type="button" className="btn primary small" onClick={() => addAccount()}>Add your Gmail</button>
           <button type="button" className="btn quiet small" onClick={() => { setCurrent(null); del('/demo').then(refresh).catch((e) => say(e.message, { bad: true })); }}>Remove sample mail</button></div>}
         {down && <p className="notice bad" role="alert">{down}</p>}
-        {troubled.map((a) => <div key={a.id} className="notice bad"><span><b>{a.email}</b> {a.error}</span>{a.state === 'login' && <button type="button" className="btn small" onClick={() => addAccount(a.email)}>Sign in again</button>}</div>)}
+        {troubled.map((a) => <div key={a.id} className="notice bad"><span><b>{a.email}</b> {a.error}{a.state === 'offline' && <> <Countdown at={a.retryAt} /></>}</span>{a.state === 'offline' && a.retryAt && <button type="button" className="btn small" onClick={() => post(`/accounts/${a.id}/retry`).catch((e) => say(e.message, { bad: true }))}>Try now</button>}{a.state === 'login' && <button type="button" className="btn small" onClick={() => addAccount(a.email)}>Sign in again</button>}</div>)}
         {syncing.length > 0 && <p className="notice" role="status">Bringing in mail from {syncing.map((a) => a.email).join(', ')}…</p>}
         <div className="list-scroll" ref={listBox}>
           <ul className="rows">

@@ -99,6 +99,7 @@ Google shows an "unverified app" warning because the app is private to you: choo
 
 ## Good to know
 
+- When Gmail can't be reached, Mailroom keeps trying by itself: after 5 seconds, then 10, 20, up to every 2 minutes. The page counts down to the next try and has a **Try now** button. It also tries at once when the internet comes back or the computer wakes up.
 - Mailroom must be running for scheduled mail to go out and for snoozed mail to come back.
 - Snoozes, scheduled mail and drafts written here live in Mailroom, not in Gmail.
 - Today finds dates and questions in English mail. It can miss some, so it does not replace reading your inbox.

@@ -12,6 +12,10 @@ export const IMAP = {
   host: process.env.MAILROOM_IMAP_HOST || 'imap.gmail.com',
   port: Number(process.env.MAILROOM_IMAP_PORT || 993),
   secure: process.env.MAILROOM_IMAP_SECURE !== '0',
+  // A connection that says nothing for this long is asked for a sign of life, and dropped without
+  // one. Otherwise a dead connection holds up new mail for minutes.
+  socketTimeout: Number(process.env.MAILROOM_IMAP_TIMEOUT || 45_000),
+  connectionTimeout: 20_000,
 };
 const FIRST_SYNC = { all: 1000, spam: 100, trash: 100 };
 const CHUNK = 200;
@@ -41,7 +45,7 @@ export function explain(err) {
     if (/Application-specific password required/i.test(raw)) return 'Google wants an app password here, not your normal password.';
     return 'Google did not accept this sign-in. Check the address and the app password, or create a new one.';
   }
-  if (/ENOTFOUND|EAI_AGAIN|ENETUNREACH|ETIMEDOUT|ECONNRE|EHOSTUNREACH|timeout|Connection not available|Unexpected close/i.test(`${raw} ${err?.code || ''}`)) {
+  if (/ENOTFOUND|EAI_AGAIN|ENETUNREACH|ETIMEDOUT|ECONNRE|EHOSTUNREACH|timeout|Connection not available|Unexpected close|fetch failed/i.test(`${raw} ${err?.code || ''}`)) {
     return 'Can’t reach Gmail. Check your internet connection.';
   }
   return (err?.responseText || err?.message || 'Something went wrong').slice(0, 200);
@@ -79,7 +83,7 @@ const compress = (uids) => {
 };
 const chunks = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 const addr = (l) => JSON.stringify((l || []).filter((a) => a.address).map((a) => ({ name: a.name || '', address: a.address })));
-const isNetwork = (e) => !!(e?.code && /^(E[A-Z]+|NoConnection|ConnectionClosed)$/.test(e.code) && !e.responseStatus) || /Connection|timeout/i.test(e?.message || '');
+const isNetwork = (e) => !!(e?.code && /^(E[A-Z]+|NoConnection|ConnectionClosed)$/.test(e.code) && !e.responseStatus) || /Connection|timeout|fetch failed/i.test(e?.message || '');
 
 /** Applies a change to the local copy. The same shapes are queued for Gmail. */
 export function applyLocal(kind, value, ids) {
@@ -110,6 +114,7 @@ export class GmailEngine {
     this.touched = new Map(); // message id -> when Gmail last confirmed a change
     this.queue = [];
     this.fails = 0;
+    this.retryAt = null; // when the next try is due, while Gmail can't be reached
     for (const o of q('SELECT ids FROM ops WHERE account_id = ?').all(id)) this.#hold(JSON.parse(o.ids), 1);
   }
   get account() { return q('SELECT * FROM accounts WHERE id = ?').get(this.id); }
@@ -126,6 +131,8 @@ export class GmailEngine {
     this.syncClient = this.workClient = null;
     for (const j of this.queue.splice(0)) j.reject(new Error('Account closed'));
   }
+  /** The user does not want to wait for the next try. */
+  retryNow() { this.fails = 0; return this.sync(true); }
   /** After the computer slept, the old connections can look open while nothing comes through them. */
   wake() {
     if (this.stopped) return;
@@ -145,7 +152,8 @@ export class GmailEngine {
     const c = newClient(await credentials(this.account));
     c.on('error', () => {});
     c.on('close', () => {
-      if (this[role] === c) this[role] = null;
+      if (this[role] !== c) return; // closed on purpose, or never got ready
+      this[role] = null;
       if (role === 'syncClient' && !this.stopped && this.state === 'ready') this.#later();
     });
     await c.connect();
@@ -156,7 +164,10 @@ export class GmailEngine {
   #later() {
     if (this.stopped) return;
     clearTimeout(this.retry);
-    this.retry = setTimeout(() => this.sync(true), Math.min(5000 * 2 ** this.fails, 120_000));
+    const wait = Math.min(2500 * 2 ** this.fails, 120_000); // 5 s after the first failure, then 10, 20...
+    this.retryAt = Date.now() + wait;
+    this.retry = setTimeout(() => this.sync(true), wait);
+    bus.emit('changed');
   }
   #nudge() {
     if (this.syncing) { this.again = true; return; } // looked at right after this sync
@@ -175,6 +186,8 @@ export class GmailEngine {
     return this.syncing;
   }
   async #sync(full) {
+    clearTimeout(this.retry);
+    if (this.retryAt) { this.retryAt = null; bus.emit('changed'); }
     const first = !this.account?.synced_at;
     if (first) this.setState('syncing');
     try {
@@ -313,9 +326,10 @@ export class GmailEngine {
   }
 
   // --- Work queue: 0 = the user is waiting, 1 = queued changes, 2 = background
-  #work(priority, fn) {
+  // Reading can safely be done twice, so with { again } it gets a second try on a new connection.
+  #work(priority, fn, { again = false } = {}) {
     return new Promise((resolve, reject) => {
-      this.queue.push({ priority, fn, resolve, reject });
+      this.queue.push({ priority, fn, resolve, reject, again });
       this.queue.sort((a, b) => a.priority - b.priority);
       this.#drain();
     });
@@ -326,7 +340,13 @@ export class GmailEngine {
     try {
       for (let job; !this.stopped && (job = this.queue.shift());) {
         try { job.resolve(await job.fn(await this.#connect('workClient'))); }
-        catch (e) { job.reject(e); }
+        catch (e) {
+          if (!job.again || this.stopped || !isNetwork(e)) { job.reject(e); continue; }
+          job.again = false;
+          const c = this.workClient; this.workClient = null; c?.close();
+          await new Promise((r) => setTimeout(r, 1000));
+          if (this.stopped) job.reject(e); else this.queue.unshift(job);
+        }
       }
     } finally { this.working = false; }
   }
@@ -422,7 +442,7 @@ export class GmailEngine {
         if (!r?.source) throw new Error('This message is no longer in Gmail.');
         return r.source;
       });
-    });
+    }, { again: true });
   }
   async body(id) { saveBody(id, await parseSource(await this.source(id))); }
   async attachment(id, i) {
@@ -474,7 +494,7 @@ export class GmailEngine {
     return this.#work(0, (c) => this.#inBox(c, 'all', async () => {
       const uids = (await c.search({ gmraw: query }, { uid: true })) || [];
       return this.#fetchUids(c, uids.sort((a, b) => b - a).slice(0, 80), 'all');
-    }));
+    }), { again: true });
   }
   async older(n = 500) {
     const r = await this.#work(0, (c) => this.#inBox(c, 'all', async () => {
@@ -484,7 +504,7 @@ export class GmailEngine {
       const pick = uids.sort((a, b) => b - a).slice(0, n);
       await this.#fetchUids(c, pick, 'all');
       return { added: pick.length, more: uids.length > pick.length };
-    }));
+    }), { again: true });
     bus.emit('changed');
     return r;
   }

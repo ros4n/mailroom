@@ -91,3 +91,11 @@ export function Dialog({ title, onClose, children, wide }) {
     </dialog>
   );
 }
+
+/** Counts down to the next try. Without a time, a try is going on right now. */
+export function Countdown({ at }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { setNow(Date.now()); if (!at) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [at]);
+  const s = at ? Math.ceil((at - now) / 1000) : 0;
+  return s > 0 ? `Trying again in ${s} ${s === 1 ? 'second' : 'seconds'}.` : 'Trying again…';
+}
